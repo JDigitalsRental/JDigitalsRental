@@ -2614,6 +2614,7 @@ $("psnExtendApply").onclick=async()=>{
   const [accountList,rentalList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
   const accounts=accountList.docs.map(d=>({id:d.id,...d.data()}));
   const rentals=rentalList.docs.map(d=>({id:d.id,...d.data()}));
+  if(!await jdr91Review(rental.renterName,rental.memberUid,rentals.filter(r=>r.id!==rentalId)))return;
   const sameSlot=rentals.filter(r=>r.gameId===rental.gameId&&r.slot===rental.slot);
   const activeOnSameAccount=sameSlot.filter(r=>r.status==='rented'&&r.accountId===rental.accountId&&r.id!==rentalId);
   if(activeOnSameAccount.length)throw Error('This PSN account has conflicting active assignments for this game/slot. Resolve these first.');
@@ -2627,6 +2628,7 @@ $("psnExtendApply").onclick=async()=>{
    if(!rSnap.exists()||!gSnap.exists())throw Error('Rental or game was removed. Nothing saved.');
    if(fSnap.exists())throw Error('This exact extension was already recorded. Refresh before extending again.');
    const fresh=rSnap.data();
+   await jdr91MemberGuard(tx,fresh.memberUid);
    if(fresh.status!=='rented'||fresh.returnDate!==currentReturn||fresh.accountId!==rental.accountId||fresh.gameId!==rental.gameId||fresh.slot!==rental.slot)throw Error('Rental changed in another tab. Refresh and retry.');
    const otherSnaps=rest.slice(0,otherRefs.length);
    const ownerSnaps=rest.slice(otherRefs.length);
@@ -2719,6 +2721,7 @@ $("psnRentalForm").onsubmit=async e=>{
    const [aList,rList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
    const accounts=aList.docs.map(d=>({id:d.id,...d.data()}));
    const rentals=rList.docs.map(d=>({id:d.id,...d.data()}));
+   if(!await jdr91Review(renterName,data.memberUid,rentals))return;
    const sameSlot=rentals.filter(r=>r.gameId===gameId&&r.slot===slot);
    const rentalRef=doc(collection(db,'psnRentals'));
    const financeRef=doc(db,'adminFinanceTransactions',`rental_${rentalRef.id}`);
@@ -2727,7 +2730,7 @@ $("psnRentalForm").onsubmit=async e=>{
    const ownerRefs=accounts.filter(a=>(a.gameIds||[]).includes(gameId)).map(a=>doc(db,'psnAccounts',a.id));
    await runTransaction(db,async tx=>{
     const [gameSnap,financeSnap,...rest]=await Promise.all([tx.get(gameRef),tx.get(financeRef),...otherRefs.map(r=>tx.get(r)),...ownerRefs.map(r=>tx.get(r))]);
-    if(data.memberUid){const m=await tx.get(doc(db,"memberRewards",data.memberUid));if(!m.exists()||m.data().status!=="active")throw Error("Member is not active.");}
+    await jdr91MemberGuard(tx,data.memberUid);
     if(!gameSnap.exists())throw Error('Game was removed. No payment recorded.');
     if(financeSnap.exists())throw Error('This rental payment already exists.');
     const otherRentals=rest.slice(0,otherRefs.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()}));
@@ -3335,9 +3338,10 @@ async function jdrOpenSwap(r){
  btn.onclick=async()=>{if(!q('jdrSwapProof').checked){msg.textContent='Verify return proof first.';return;}const target=targets[Number(q('jdrSwapTarget').value)];if(!target)return;btn.disabled=close.disabled=true;try{
  const day=todayISO();if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin access required.');
  const [as,rs]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
+ if(!await jdr91Review(r.renterName,r.memberUid,rs.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.id!==r.id))){btn.disabled=close.disabled=false;return;}
  const gids=[r.gameId,target.gameId], ar=as.docs.filter(d=>(d.data().gameIds||[]).some(g=>gids.includes(g))).map(d=>d.ref), rr=rs.docs.filter(d=>d.id!==r.id&&(gids.includes(d.data().gameId)||d.data().accountId===target.accountId)).map(d=>d.ref);
  const ref=doc(db,'psnRentals',r.id),gr=gids.map(g=>doc(db,'games',g)),hr=doc(collection(db,'psnRentalHistory'));
- await runTransaction(db,async tx=>{const [current,g1,g2,...rest]=await Promise.all([tx.get(ref),...gr.map(x=>tx.get(x)),...ar.map(x=>tx.get(x)),...rr.map(x=>tx.get(x))]);if(!current.exists()||!g1.exists()||!g2.exists()||g2.data().status==='upcoming')throw Error('Rental or game unavailable.');const f=current.data();if(f.gameId!==r.gameId||f.accountId!==r.accountId||f.slot!==r.slot||f.returnDate!==r.returnDate)throw Error('Rental changed. Refresh.');const liveWarning=jdrSwapWarning(f,day);if(jdrSwapFingerprint(f)!==approvedFingerprint||liveWarning!==warning)throw Error('Swap eligibility changed. Close and reopen to review.');if(liveWarning&&!approval)throw Error('Admin approval required.');
+ await runTransaction(db,async tx=>{const [current,g1,g2,...rest]=await Promise.all([tx.get(ref),...gr.map(x=>tx.get(x)),...ar.map(x=>tx.get(x)),...rr.map(x=>tx.get(x))]);if(!current.exists()||!g1.exists()||!g2.exists()||g2.data().status==='upcoming')throw Error('Rental or game unavailable.');const f=current.data();await jdr91MemberGuard(tx,f.memberUid);if(f.gameId!==r.gameId||f.accountId!==r.accountId||f.slot!==r.slot||f.returnDate!==r.returnDate)throw Error('Rental changed. Refresh.');const liveWarning=jdrSwapWarning(f,day);if(jdrSwapFingerprint(f)!==approvedFingerprint||liveWarning!==warning)throw Error('Swap eligibility changed. Close and reopen to review.');if(liveWarning&&!approval)throw Error('Admin approval required.');
  const accounts=rest.slice(0,ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()})),others=rest.slice(ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()}));
  if(!accounts.some(a=>a.id===target.accountId&&(a.gameIds||[]).includes(target.gameId))||others.some(x=>x.status==='rented'&&x.accountId===target.accountId&&x.slot===f.slot))throw Error('Target slot no longer available.');
  const dates=[...(f.swapDates||[]),day],next={...f,...target,swapDates:dates,swapCount:dates.length};
@@ -3573,3 +3577,23 @@ function jdr88RankNotice(uid,r,items){if(!r)return;const k='jdr88-rank-'+uid;con
  };
  };if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',mount);else if($('jdrClean_analytics'))mount();else document.addEventListener('DOMContentLoaded',mount);
 })();
+
+// V9.1: on-demand safety review. No background reads or automatic blacklist.
+async function jdr91Review(name,uid,rows){
+ if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
+ const key=normalizeCustomerName(name);
+ const jobs=[getDocs(query(collection(db,'customerSafety'),where('normalizedName','==',key)))];
+ if(uid)jobs.push(getDocs(query(collection(db,'customerSafety'),where('memberUid','==',uid))));
+ const snaps=await Promise.all(jobs), matches=new Map();
+ for(const snap of snaps)for(const d of snap.docs){const r=d.data();if(['warning','blacklisted'].includes(r.status))matches.set(d.id,r);}
+ for(const r of matches.values())if(uid&&r.memberUid===uid&&r.status==='blacklisted')throw Error('Confirmed member safety restriction. Review Customer Safety first.');
+ const overdue=rows.filter(r=>r.status==='rented'&&r.returnDate&&r.returnDate<todayISO()&&(uid&&r.memberUid===uid||normalizeCustomerName(r.renterName)===key));
+ if(!matches.size&&!overdue.length)return true;
+ const details=[...matches.values()].map(r=>`${r.status.toUpperCase()} — ${r.customerName}${r.facebookUrl?' | '+r.facebookUrl:''}`).concat(overdue.map(r=>`Overdue: ${r.renterName} — ${psnGameTitle(r.gameId)} — ${r.returnDate}`));
+ return await jdrConfirm('CUSTOMER SAFETY REVIEW\n\n'+details.join('\n')+'\n\nA name match is NOT proof of identity. Verify the Messenger profile or member identity. Cancel if confirmed blacklisted or uncertain. Continue only after manual review.');
+}
+async function jdr91MemberGuard(tx,uid){
+ if(!uid)return;
+ const [m,b]=await Promise.all([tx.get(doc(db,'memberRewards',uid)),tx.get(doc(db,'customerSafety','member_'+uid))]);
+ if(!m.exists()||m.data().status!=='active'||(b.exists()&&b.data().status==='blacklisted'))throw Error('Member restricted or not activated. Review membership before proceeding.');
+}
