@@ -336,9 +336,7 @@ function dateToText(value){
 }
 
 function todayISO(){
-  return new Intl.DateTimeFormat("en-CA",{
-    timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"
-  }).format(new Date());
+  return jdr94Today();
 }
 
 function isDue(date){
@@ -2674,6 +2672,7 @@ function jdrToggleNewRentalPayment(){
  if(fresh&&!$('psnStartDate').value)jdr93Prefill(null);
  $("jdrNewRentalPaymentBox").style.display=fresh?"grid":"none";
  $("jdrNewRentalHelp").style.display=fresh?"block":"none";
+ jdr94Paint(existing,editId);
  $("psnRentalSave").textContent=fresh?"💳 Confirm Payment & Save Rental":"💾 Update Assignment";
 }
 $("psnRentalEditId").addEventListener("change",jdrToggleNewRentalPayment);
@@ -2721,13 +2720,14 @@ $("psnRentalForm").onsubmit=async e=>{
    if(status!=="rented")throw Error("New paid rental must be Currently Rented. Use edit to mark returned later.");
    const amount=Number($("jdrNewRentalAmount").value);
    if(!Number.isFinite(amount)||amount<=0||amount>100000000||Math.round(amount*100)!==amount*100)throw Error("Enter the actual confirmed payment (up to 2 decimals).");
+   const deposit=jdr94Amount();
    const note=$("jdrNewRentalNote").value.trim();
    // Use a single transaction for rental, finance, history and aggregate public availability.
    const [aList,rList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
    const accounts=aList.docs.map(d=>({id:d.id,...d.data()}));
    const rentals=rList.docs.map(d=>({id:d.id,...d.data()}));
    if(!await jdr91Review(renterName,data.memberUid,rentals,phoneNumber))return;
-   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nMobile: ${phoneNumber}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${jdr93Label(returnDate,data.returnAt)}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
+   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nMobile: ${phoneNumber}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${jdr93Label(returnDate,data.returnAt)}\nRental fee: ₱${amount.toFixed(2)}\nSecurity deposit: ₱${deposit.toFixed(2)}\nTotal received: ₱${(amount+deposit).toFixed(2)}\n\nThis will create ONE rental and ONE rental income entry. Deposit is recorded separately.`))return;
    const sameSlot=rentals.filter(r=>r.gameId===gameId&&r.slot===slot);
    const rentalRef=doc(collection(db,'psnRentals'));
    const financeRef=doc(db,'adminFinanceTransactions',`rental_${rentalRef.id}`);
@@ -2744,7 +2744,7 @@ $("psnRentalForm").onsubmit=async e=>{
     if(!owners.some(a=>a.id===accountId&&(a.gameIds||[]).includes(gameId)))throw Error('PSN account no longer owns this game.');
     if(otherRentals.some(r=>r.accountId===accountId&&r.status==='rented'))throw Error('This PSN account/game/slot already has an active renter. Nothing charged.');
     const publicSlot=jdrPublicSlotFromRentals(gameId,slot,owners,[...otherRentals,{...data,id:rentalRef.id}]);
-    tx.set(rentalRef,{...data,createdAt:serverTimestamp(),initialPaymentId:financeRef.id,estimatePaid:amount});
+    tx.set(rentalRef,{...data,createdAt:serverTimestamp(),initialPaymentId:financeRef.id,estimatePaid:amount,depositAmount:deposit,depositStatus:deposit>0?"held":"none",depositReceivedAt:deposit>0?serverTimestamp():null});
     if(data.memberUid)jdr85History(tx,data.memberUid,rentalRef.id,{...data,estimatePaid:amount});
     tx.set(financeRef,{type:'income',date:todayISO(),amount,category:'New rental',description:`${renterName} — ${psnGameTitle(gameId)} — ${psnSlotLabel(slot)}${note?' — '+note:''}`,reference:financeRef.id,rentalId:rentalRef.id,gameId,slot,accountId,createdAt:serverTimestamp(),createdBy:auth.currentUser.uid});
     tx.set(doc(collection(db,'psnRentalHistory')),{action:'New Rental + Payment',accountId,gameId,gameName:psnGameTitle(gameId),slot,renterName,details:`Return: ${returnDate}; confirmed paid ₱${amount.toFixed(2)}; finance ref ${financeRef.id}`,createdAt:serverTimestamp()});
@@ -2752,7 +2752,7 @@ $("psnRentalForm").onsubmit=async e=>{
    });
    $("v4FinanceMonth").value=todayISO().slice(0,7);
    await Promise.allSettled([v4LoadFinance(),loadAdminGames()]);
-   psnMsg("psnRentalMessage",`✅ Rental and ₱${amount.toFixed(2)} payment saved together. Financial Report updated.`);
+   psnMsg("psnRentalMessage",`✅ Rental fee ₱${amount.toFixed(2)} and deposit ₱${deposit.toFixed(2)} saved. Deposit excluded from rental income.`);
   }
   $("jdr85Member").value="";psnClearRental();await psnLoad();jdrToggleNewRentalPayment();
  }catch(err){psnMsg("psnRentalMessage","❌ "+err.message);}finally{jdrNewRentalSaving=false;btn.disabled=false;jdrToggleNewRentalPayment();}
@@ -3653,7 +3653,7 @@ function jdr93Prefill(r){
  jdr93Fields();
  $('jdr93StartTime').value=r?jdr93Clock(r.startAt):jdr93Clock(new Date());
  $('jdr93ReturnTime').value=r?jdr93Clock(r.returnAt):$('jdr93StartTime').value;
- if(!r){$('psnStartDate').value=todayISO();jdr93Calculate();}
+ if(!r){$('psnStartDate').value=jdr94Today();jdr93Calculate();}
 }
 function jdr93Times(start,end,fresh){
  jdr93Fields();const a=$('jdr93StartTime').value,b=$('jdr93ReturnTime').value;
@@ -3670,3 +3670,20 @@ function jdr93Label(date,exact){return (date||'Not set')+(exact?' '+jdr93Clock(e
 jdr93Fields();
 for(const id of ['psnStartDate','jdr93StartTime','jdrSwapPlan'])$(id).addEventListener('change',jdr93Calculate);
 $('psnRentalForm').addEventListener('reset',()=>setTimeout(()=>{if(!$('psnRentalEditId').value)jdr93Prefill(null);},0));
+
+// V9.4 — Deposit ledger on private rental document; no additional polling.
+function jdr94Today(){const p=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}`;}
+function jdr94Amount(){const raw=$('jdr94Deposit').value;const n=Number(raw);if(raw.trim()===''||!Number.isFinite(n)||n<0||n>100000000||Math.abs(n*100-Math.round(n*100))>1e-6)throw Error('Enter a valid deposit amount (0 or more, up to 2 decimals).');return Math.round(n*100)/100;}
+function jdr94Paint(r,id){
+ let box=$('jdr94Box');
+ if(!box){box=document.createElement('section');box.id='jdr94Box';box.style.cssText='border:1px solid #32699e;border-radius:12px;padding:14px;margin:12px 0;background:#0d213c';
+ box.innerHTML=`<strong>🛡️ Security Deposit</strong><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px"><div><label for="jdr94Deposit">Deposit received (₱)</label><input id="jdr94Deposit" type="number" min="0" max="100000000" step="0.01" value="100" style="width:100%"></div><div><label>Deposit status</label><p id="jdr94Status"></p></div></div><p id="jdr94Total"></p><small id="jdr94History"></small><div id="jdr94Actions" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div><small>Deposit is separate from rental income and reward points. Refunds are recorded only after actual payment.</small>`;
+ $('jdrNewRentalHelp').after(box);$('jdr94Deposit').addEventListener('input',()=>jdr94Paint(null,''));$('jdrNewRentalAmount').addEventListener('input',()=>{if(!$('psnRentalEditId').value)jdr94Paint(null,'');});
+ $('psnRentalForm').addEventListener('reset',()=>setTimeout(()=>{box.dataset.rentalId='reset';jdr94Paint(null,$('psnRentalEditId').value);},0));}
+ const input=$('jdr94Deposit'),fresh=!id,changed=box.dataset.rentalId!==id;box.dataset.rentalId=id;
+ if(fresh){if(changed)input.value='100';input.readOnly=false;const n=Number(input.value),fee=Number($('jdrNewRentalAmount').value);$('jdr94Status').textContent=n>0?'🟡 Held upon save':'⚪ No Deposit';$('jdr94Total').textContent='Total payment received: ₱'+(Math.max(0,fee||0)+Math.max(0,n||0)).toFixed(2);$('jdr94History').textContent='';$('jdr94Actions').replaceChildren();return;}
+ input.readOnly=true;input.value=r?.depositAmount??'';const status=r?.depositStatus||'legacy';$('jdr94Status').textContent=({held:'🟡 Held',refunded:'🟢 Refunded',forfeited:'🔴 Forfeited',none:'⚪ No Deposit',legacy:'Not recorded'})[status]||'Unknown';$('jdr94Total').textContent='Refundable balance: ₱'+(status==='held'?Number(r.depositAmount).toFixed(2):'0.00');const stamp=x=>x?.toDate?.()?.toLocaleString('en-PH',{timeZone:'Asia/Manila'})||'';$('jdr94History').textContent=[r?.depositReceivedAt?'Received: '+stamp(r.depositReceivedAt):'',r?.depositSettledAt?'Settled: '+stamp(r.depositSettledAt):'',r?.depositReason||''].filter(Boolean).join(' • ');
+ const actions=$('jdr94Actions');actions.replaceChildren();if(status==='held'&&r){for(const [label,kind] of [['Refund Deposit','refunded'],['Forfeit Deposit','forfeited']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>jdr94Settle(r,kind,b);actions.append(b);}}
+}
+async function jdr94Settle(r,kind,button){if(button.disabled)return;button.disabled=true;try{if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');const reason=await jdr902Form(kind==='refunded'?'Record deposit refund':'Record deposit forfeiture',`${r.renterName} — ₱${Number(r.depositAmount).toFixed(2)}`,[{key:'reason',label:kind==='refunded'?'Actual refund reference / note':'Documented violation and agreement basis',type:'textarea'}],v=>{if(!v.reason.trim())throw Error('Reason required.');return v.reason.trim();},'Review');if(!reason)return;if(!await jdrConfirm(kind==='refunded'?'Confirm money has already been refunded? This records the refund; it does not send money.':'Confirm forfeiture under the rental agreement?'))return;
+ const rr=doc(db,'psnRentals',r.id),hr=doc(collection(db,'psnRentalHistory'));await runTransaction(db,async tx=>{const snap=await tx.get(rr);if(!snap.exists())throw Error('Rental missing.');const x=snap.data();if(x.depositStatus!=='held'||x.depositAmount!==r.depositAmount||x.depositAmount<=0)throw Error('Deposit already settled or changed. Refresh.');if(kind==='refunded'&&x.status!=='returned')throw Error('Mark Returned after verifying return proof first.');tx.update(rr,{depositStatus:kind,depositSettledAt:serverTimestamp(),depositReason:reason,depositSettledBy:auth.currentUser.uid,updatedAt:serverTimestamp()});tx.set(hr,{action:'Deposit '+kind,rentalId:r.id,accountId:x.accountId,gameId:x.gameId,gameName:psnGameTitle(x.gameId),slot:x.slot,renterName:x.renterName,details:`₱${x.depositAmount.toFixed(2)} — ${reason}`,createdAt:serverTimestamp()});});await psnLoad();jdr94Paint(psnRentals.find(x=>x.id===r.id),r.id);jdrNotice('Deposit '+kind+' recorded.');}catch(e){jdrNotice(e.message);}finally{button.disabled=false;}}
