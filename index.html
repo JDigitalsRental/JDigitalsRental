@@ -2411,6 +2411,17 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
 </style>
 <style>#jdrIntPayment [hidden],#jdrIntPayment[hidden]{display:none!important}</style>
 <style>.jdr86-active{border-color:#4ba8ff!important;background:linear-gradient(135deg,#153454,#102238)!important}.jdr86-tag{color:#8fcaff;font-weight:700;font-size:11px;letter-spacing:1px}.jdr86-clock{font-size:16px!important;font-weight:700;color:#a8d8ff}.jdr86-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}.jdr86-active textarea{width:100%;box-sizing:border-box}</style>
+<style id="jdr-combined-trust-reviews">
+#jdrPremiumTrust #reviews{background:none!important;border:0!important;box-shadow:none!important;padding:24px 0 0!important;margin:20px 0 0!important;width:100%;max-width:none;text-align:left;scroll-margin-top:100px;min-height:0!important}
+#jdrPremiumTrust #reviews .jdr-review-intro{padding:0!important;min-height:0!important;background:none!important;box-shadow:none!important;border:0!important;margin:0 0 16px!important}
+#jdrPremiumTrust #reviews .jdr-review-intro h3{font-size:clamp(22px,3vw,30px);margin:7px 0}
+#jdrPremiumTrust #reviews .jdr-review-grid{align-items:flex-start!important;min-height:0!important;height:auto!important}
+#jdrPremiumTrust #reviews .jdr-review-card{min-height:0!important;height:auto!important;max-height:none!important;align-self:flex-start!important;padding:20px!important;gap:12px!important}
+#jdrPremiumTrust #reviews .jdr-review-quote{flex:0 1 auto!important;margin:0!important;min-height:0!important}
+#jdrPremiumTrust #reviews .jdr-review-source{margin-top:4px!important}
+#jdrPremiumTrust #reviews .jdr-review-disclaimer{margin:8px 0 0;text-align:center;font-size:11px}
+@media(max-width:600px){#jdrPremiumTrust #reviews{padding-top:15px!important;margin-top:12px!important}#jdrPremiumTrust #reviews .jdr-review-card{padding:16px!important}}
+</style>
 </head>
 
 <body>
@@ -2565,7 +2576,27 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
    <a href="#games" class="jdr-v3-feature"><span aria-hidden="true">🎮</span><strong>PS5 Game Library</strong><small>Check Trophy and Non-Trophy slots</small></a>
    <a href="#plans" class="jdr-v3-feature"><span aria-hidden="true">♾️</span><strong>UNLI SWAP Plan</strong><small>Up to one swap per week, subject to availability</small></a>
   </div>
-  <div class="jdr-v3-cta"><div><strong>Rent with Confidence</strong><p>See genuine Facebook recommendations from our renters before choosing your next game.</p></div><a href="#reviews">See Customer Reviews ↗</a></div>
+  <div id="reviews" class="jdr-combined-reviews" aria-label="Customer Reviews">
+<div class="jdr-review-intro">
+    <div><span class="jdr-review-pill">✦ FACEBOOK RECOMMENDATIONS</span>
+      <h3>What our gamers say.</h3>
+      <p>Real recommendations shared by customers on our Facebook Page.</p>
+    </div>
+    <a class="jdr-review-link" href="https://www.facebook.com/profile.php?id=61592148244019&sk=reviews" target="_blank" rel="noopener noreferrer">View reviews on Facebook ↗</a>
+  </div>
+  <div class="jdr-carousel-controls" aria-label="Customer review carousel controls">
+    <span class="jdr-carousel-hint">✦ Real gamers. Real recommendations.</span>
+    <div class="jdr-carousel-buttons">
+      <button type="button" id="jdrReviewPrev" class="jdr-carousel-arrow" aria-label="Previous customer review">‹</button>
+      <button type="button" id="jdrReviewNext" class="jdr-carousel-arrow" aria-label="Next customer review">›</button>
+    </div>
+  </div>
+  <div id="jdrReviewGrid" class="jdr-review-grid" aria-live="polite">
+    <p class="jdr-review-state">Loading customer recommendations…</p>
+  </div>
+  <div id="jdrReviewDots" class="jdr-carousel-dots" aria-label="Review positions"></div>
+  <p class="jdr-review-disclaimer">Reviews are customer Facebook recommendations, not numerical star ratings. Only reviews published by JDigitalsRental are displayed.</p>
+  </div>
  </div>
 </section>
 
@@ -2758,44 +2789,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
      CUSTOMER REVIEWS
      ========================================== -->
 
-<section
-  class="section mega-community"
-  id="reviews"
->
 
-  <div class="section-heading">
-
-    <div>
-      <p class="eyebrow">
-        OUR COMMUNITY
-      </p>
-
-      <h2>⭐ Customer Reviews</h2>
-    </div>
-
-  </div>
-
-  <div class="jdr-review-intro">
-    <div><span class="jdr-review-pill">✦ FACEBOOK RECOMMENDATIONS</span>
-      <h3>What our gamers say.</h3>
-      <p>Real recommendations shared by customers on our Facebook Page.</p>
-    </div>
-    <a class="jdr-review-link" href="https://www.facebook.com/profile.php?id=61592148244019&sk=reviews" target="_blank" rel="noopener noreferrer">View reviews on Facebook ↗</a>
-  </div>
-  <div class="jdr-carousel-controls" aria-label="Customer review carousel controls">
-    <span class="jdr-carousel-hint">✦ Real gamers. Real recommendations.</span>
-    <div class="jdr-carousel-buttons">
-      <button type="button" id="jdrReviewPrev" class="jdr-carousel-arrow" aria-label="Previous customer review">‹</button>
-      <button type="button" id="jdrReviewNext" class="jdr-carousel-arrow" aria-label="Next customer review">›</button>
-    </div>
-  </div>
-  <div id="jdrReviewGrid" class="jdr-review-grid" aria-live="polite">
-    <p class="jdr-review-state">Loading customer recommendations…</p>
-  </div>
-  <div id="jdrReviewDots" class="jdr-carousel-dots" aria-label="Review positions"></div>
-  <p class="jdr-review-disclaimer">Reviews are customer Facebook recommendations, not numerical star ratings. Only reviews published by JDigitalsRental are displayed.</p>
-
-</section>
 
 <!-- ==========================================
      RENTAL PLANS
@@ -4177,7 +4171,7 @@ onSnapshot(
   let timer = null;
   let observer;
   let resetting = false;
-  const INTERVAL_MS = 4000;
+  const INTERVAL_MS = 5000;
 
   const getCards = () => [...track.children].filter(el =>
     el.classList.contains('jdr-review-card') && !el.dataset.jdrClone
@@ -4205,8 +4199,8 @@ onSnapshot(
   }
   function start() {
     stop();
-    if (cards.length > 1) timer = setInterval(() => {
-      if (!document.hidden) moveTo(current + 1);
+    if (cards.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) timer = setInterval(() => {
+      if (!document.hidden && !track.matches(":hover") && !track.contains(document.activeElement)) moveTo(current + 1);
     }, INTERVAL_MS);
   }
   function rebuild() {
