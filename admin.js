@@ -836,7 +836,7 @@ function jdrRenderAccountSlots(){
    if(active.length){
     const r=active[0];
     psnLine(panel,'small','🔴 CURRENTLY RENTED • '+(r.renterName||'Unnamed renter'));
-    psnLine(panel,'small','Start: '+(r.startDate||'Not set')+' • Expected return: '+(r.returnDate||'Not set'));
+    psnLine(panel,'small','Start: '+jdr93Label(r.startDate,r.startAt)+' • Expected return: '+jdr93Label(r.returnDate,r.returnAt));
     if(active.length>1)psnLine(panel,'small','⚠️ Multiple active records: '+active.length+'. Review duplicate assignments.');
     const btn=document.createElement('button');btn.type='button';btn.textContent='✏️ Edit Renter';
     btn.onclick=()=>{jdrPrefillAccountSlot(account.id,slot,r);};
@@ -861,7 +861,7 @@ function jdrPrefillAccountSlot(accountId,slot,rental){
  $('psnRentalSlot').value=slot;
  $('psnRenterName').value=rental?.renterName||'';$('jdr92RentalPhone').value=rental?.phoneNumber||'';
  $('psnStartDate').value=rental?.startDate||'';
- $('psnReturnDate').value=rental?.returnDate||'';
+ $('psnReturnDate').value=rental?.returnDate||'';jdr93Prefill(rental);
  $('psnRentalStatus').value=rental?.status||'rented';
  $('psnRentalSave').textContent=rental?'💾 Update Assignment':'💾 Save Assignment';
  form.scrollIntoView({behavior:'smooth',block:'start'});
@@ -2476,9 +2476,9 @@ function psnRender(){
   psnLine(card,"strong","👤 "+(r.renterName||"Unknown renter"));
   psnLine(card,"small","🎮 "+psnGameTitle(r.gameId)+" • "+psnSlotLabel(r.slot));
   psnLine(card,"small","📧 "+(account?.email||"Account unavailable"));
-  psnLine(card,"small",(r.status==="returned"?"🟢 Returned":r.returnDate&&r.returnDate<todayISO()?"🔴 Overdue":"🔴 Currently Rented")+" • Start: "+(r.startDate||"Not set")+" • Return: "+(r.returnDate||"Not set"));
+  psnLine(card,"small",(r.status==="returned"?"🟢 Returned":jdr93Overdue(r)?"🔴 Overdue":"🔴 Currently Rented")+" • Start: "+jdr93Label(r.startDate,r.startAt)+" • Return: "+jdr93Label(r.returnDate,r.returnAt));
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit Renter";
-  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
+  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
   card.append(edit);
   if(r.status==='rented'){
    psnLine(card,'small','Plan: '+(jdrSwapLabels[r.rentalPlan]||'Not configured')+' • Recorded swaps: '+(r.swapCount||0));
@@ -2608,6 +2608,7 @@ $("psnExtendApply").onclick=async()=>{
   if(!gameCache.has(rental.gameId))throw Error('Game no longer exists. No payment recorded.');
   const currentReturn=rental.returnDate;
   const newReturn=jdrAddPaidExtensionDate(currentReturn,period);
+  const newExact=jdr93Extend(rental,newReturn);
   const label=period==='month'?'1 Month':'1 Week';
   jdrPaidExtensionBusy=true;btn.disabled=true;message.textContent='⏳ Verifying records and confirming payment…';
   // Load ALL account/rental records; aggregate across independent PSN accounts.
@@ -2615,7 +2616,7 @@ $("psnExtendApply").onclick=async()=>{
   const accounts=accountList.docs.map(d=>({id:d.id,...d.data()}));
   const rentals=rentalList.docs.map(d=>({id:d.id,...d.data()}));
   if(!await jdr91Review(rental.renterName,rental.memberUid,rentals.filter(r=>r.id!==rentalId),rental.phoneNumber))return;
-  if(!await jdrConfirm(`Confirm payment received?\n\nRenter: ${rental.renterName}\nGame: ${psnGameTitle(rental.gameId)}\nAccount: ${psnAccounts.find(a=>a.id===rental.accountId)?.email||'Unknown'}\nSlot: ${psnSlotLabel(rental.slot)}\nExtension: ${label}\nReturn: ${currentReturn} → ${newReturn}\nPaid: ₱${amount.toFixed(2)}\n\nOther PSN renters will remain unchanged.`))return;
+  if(!await jdrConfirm(`Confirm payment received?\n\nRenter: ${rental.renterName}\nGame: ${psnGameTitle(rental.gameId)}\nAccount: ${psnAccounts.find(a=>a.id===rental.accountId)?.email||'Unknown'}\nSlot: ${psnSlotLabel(rental.slot)}\nExtension: ${label}\nReturn: ${jdr93Label(currentReturn,rental.returnAt)} → ${jdr93Label(newReturn,newExact.returnAt)}\nPaid: ₱${amount.toFixed(2)}\n\nOther PSN renters will remain unchanged.`))return;
   const sameSlot=rentals.filter(r=>r.gameId===rental.gameId&&r.slot===rental.slot);
   const activeOnSameAccount=sameSlot.filter(r=>r.status==='rented'&&r.accountId===rental.accountId&&r.id!==rentalId);
   if(activeOnSameAccount.length)throw Error('This PSN account has conflicting active assignments for this game/slot. Resolve these first.');
@@ -2630,15 +2631,15 @@ $("psnExtendApply").onclick=async()=>{
    if(fSnap.exists())throw Error('This exact extension was already recorded. Refresh before extending again.');
    const fresh=rSnap.data();
    await jdr91MemberGuard(tx,fresh.memberUid);
-   if(fresh.status!=='rented'||fresh.returnDate!==currentReturn||fresh.accountId!==rental.accountId||fresh.gameId!==rental.gameId||fresh.slot!==rental.slot)throw Error('Rental changed in another tab. Refresh and retry.');
+   if(fresh.status!=='rented'||fresh.returnDate!==currentReturn||fresh.returnAt!==rental.returnAt||fresh.accountId!==rental.accountId||fresh.gameId!==rental.gameId||fresh.slot!==rental.slot)throw Error('Rental changed in another tab. Refresh and retry.');
    const otherSnaps=rest.slice(0,otherRefs.length);
    const ownerSnaps=rest.slice(otherRefs.length);
    const freshOthers=otherSnaps.filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
    const freshOwners=ownerSnaps.filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
    if(freshOthers.some(r=>r.accountId===fresh.accountId&&r.status==='rented'))throw Error('Conflicting active renter on this PSN account.');
    const publicSlot=jdrPublicSlotFromRentals(fresh.gameId,fresh.slot,freshOwners,[...freshOthers,{id:rentalId,...fresh,returnDate:newReturn}]);
-   tx.update(rentalRef,{returnDate:newReturn,updatedAt:serverTimestamp(),lastPaidExtensionId:financeId,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
-   if(fresh.memberUid)jdr85History(tx,fresh.memberUid,rentalId,{...fresh,returnDate:newReturn,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
+   tx.update(rentalRef,{returnDate:newReturn,...newExact,updatedAt:serverTimestamp(),lastPaidExtensionId:financeId,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
+   if(fresh.memberUid)jdr85History(tx,fresh.memberUid,rentalId,{...fresh,returnDate:newReturn,...newExact,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
    if(publicSlot){
     const fields=slotFields(fresh.slot);
     tx.update(gameRef,{[fields.status]:publicSlot.status,[fields.date]:publicSlot.date,updatedAt:serverTimestamp()});
@@ -2667,9 +2668,10 @@ let jdrLastEditId=null;
 function jdrToggleNewRentalPayment(){
  const editId=$("psnRentalEditId").value, fresh=!editId;
  const existing=psnRentals.find(r=>r.id===editId);
- if(jdrLastEditId!==editId){jdrLastEditId=editId;$('jdrSwapPlan').value=existing?.rentalPlan||'';$('jdrLegacyDates').value='';}
+ if(jdrLastEditId!==editId){jdr93Prefill(existing);jdrLastEditId=editId;$('jdrSwapPlan').value=existing?.rentalPlan||(fresh?'weekly':'');$('jdrLegacyDates').value='';if(fresh)jdr93Calculate();}
  $('jdrSwapPlan').disabled=!!existing?.rentalPlan;
  $('jdrLegacyHistory').hidden=fresh||!!existing?.rentalPlan;
+ if(fresh&&!$('psnStartDate').value)jdr93Prefill(null);
  $("jdrNewRentalPaymentBox").style.display=fresh?"grid":"none";
  $("jdrNewRentalHelp").style.display=fresh?"block":"none";
  $("psnRentalSave").textContent=fresh?"💳 Confirm Payment & Save Rental":"💾 Update Assignment";
@@ -2694,6 +2696,7 @@ $("psnRentalForm").onsubmit=async e=>{
   if(status==="rented"&&psnRentals.some(r=>r.id!==id&&r.accountId===accountId&&r.gameId===gameId&&r.slot===slot&&r.status==="rented"))throw Error("This PSN account/game/slot already has an active renter.");
   const rawPhone=$('jdr92RentalPhone').value.trim(),phoneNumber=jdr92Phone(rawPhone);if((!id||rawPhone)&&!phoneNumber)throw Error('Enter a valid mobile number.');
   const data={accountId,gameId,slot,renterName,startDate,returnDate,status,updatedAt:serverTimestamp(),...(phoneNumber?{phoneNumber}:{})};
+  Object.assign(data,jdr93Times(startDate,returnDate,!id));
   if(!id && $("jdr85Member").value) data.memberUid=$("jdr85Member").value;
   const old=psnRentals.find(r=>r.id===id);
   if(id){
@@ -2724,7 +2727,7 @@ $("psnRentalForm").onsubmit=async e=>{
    const accounts=aList.docs.map(d=>({id:d.id,...d.data()}));
    const rentals=rList.docs.map(d=>({id:d.id,...d.data()}));
    if(!await jdr91Review(renterName,data.memberUid,rentals,phoneNumber))return;
-   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nMobile: ${phoneNumber}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${returnDate}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
+   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nMobile: ${phoneNumber}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${jdr93Label(returnDate,data.returnAt)}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
    const sameSlot=rentals.filter(r=>r.gameId===gameId&&r.slot===slot);
    const rentalRef=doc(collection(db,'psnRentals'));
    const financeRef=doc(db,'adminFinanceTransactions',`rental_${rentalRef.id}`);
@@ -2842,7 +2845,7 @@ function renderPsnExpiryAlerts(){
   const title=document.createElement("strong");title.textContent=(days<0?"🚨 OVERDUE "+Math.abs(days)+" day(s)":days===0?"🔴 RETURN TODAY":days===1?"🟠 RETURN TOMORROW":"🟡 EXPIRING IN "+days+" DAYS")+" — "+(gameCache.has(r.gameId)?psnGameTitle(r.gameId):(r.gameName||"Game not linked"));
   const info=document.createElement("small");info.textContent=`👤 ${r.renterName} • ${psnSlotLabel(r.slot)} • 📧 ${psnAccounts.find(a=>a.id===r.accountId)?.email||"Unknown account"} • 📅 ${r.returnDate}`;
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit / Extend";
-  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
+  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
   const returned=document.createElement("button");returned.type="button";returned.textContent="✅ Mark Returned";
   returned.onclick=async()=>{if(!await jdrConfirm("Confirm that the PSN account was actually returned and disabled by "+r.renterName+"?"))return;returned.disabled=true;try{await jdrConfirmPsnReturn(r);await psnLog("Returned",r,"Confirmed by admin from PSN Rental Alert Center");await psnLoad();}catch(err){jdrNotice("Could not mark returned: "+err.message);returned.disabled=false;}};
   row.append(title,info,edit,returned);box.append(row);
@@ -2914,7 +2917,7 @@ function v42ShowRental(r){
  const account=psnAccounts.find(a=>a.id===r.accountId);
  const name=g?gameName(g):(r.gameName||"Game not linked");
  const today=todayISO();
- const status=r.returnDate<today?"🚨 OVERDUE":r.returnDate===today?"🔴 DUE TODAY":"🟡 UPCOMING";
+ const status=jdr93Overdue(r)?"🚨 OVERDUE":r.returnDate===today?"🔴 DUE TODAY":"🟡 UPCOMING";
  const fields=[
   ["Status",status],["Game",name],["Renter",r.renterName||"Not recorded"],
   ["Slot",psnSlotLabel(r.slot)],["PSN email",account?.email||"Account not linked"],
@@ -2937,7 +2940,7 @@ function v42ShowRental(r){
   $("psnRentalSlot").value=r.slot;
   $("psnRenterName").value=r.renterName||"";$('jdr92RentalPhone').value=r.phoneNumber||'';
   $("psnStartDate").value=r.startDate||"";
-  $("psnReturnDate").value=r.returnDate||"";
+  $("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);
   $("psnRentalStatus").value=r.status;
   $("psnRentalSave").textContent="💾 Update Assignment";
   $("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});
@@ -3425,9 +3428,9 @@ function jdr902History(card,records){const old=card.querySelector('.jdr902-histo
  $('openMembersPanel').onclick=()=>{openModal('jdrMembersModal');action(load);};$('closeMembersPanel').onclick=()=>closeModal('jdrMembersModal');$('jdrMembersRefresh').onclick=()=>action(load);$('jdrMembersSearch').oninput=render;
 }
 // V8.5 — optional verified member assignment and idempotent rewards.
-function jdr85History(tx,u,id,r){tx.set(doc(db,'memberRentalHistory',u,'records',id),{rentalId:id,gameName:psnGameTitle(r.gameId),slot:r.slot,startDate:r.startDate||'',returnDate:r.returnDate||'',status:r.status,...(Number.isFinite(r.estimatePaid)?{estimatePaid:r.estimatePaid}:{}),updatedAt:serverTimestamp()});}
+function jdr85History(tx,u,id,r){tx.set(doc(db,'memberRentalHistory',u,'records',id),{rentalId:id,gameName:psnGameTitle(r.gameId),slot:r.slot,startDate:r.startDate||'',returnDate:r.returnDate||'',startAt:r.startAt||null,returnAt:r.returnAt||null,status:r.status,...(Number.isFinite(r.estimatePaid)?{estimatePaid:r.estimatePaid}:{}),updatedAt:serverTimestamp()});}
 // V9.0: reject stale rental snapshots, including concurrent paid extensions.
-function jdr90RentalFingerprint(r){return JSON.stringify([r.status,r.memberUid||'',r.accountId,r.gameId,r.slot,r.renterName,r.startDate,r.returnDate,r.initialPaymentId||'',r.lastPaidExtensionId||'',r.estimatePaid??null,r.updatedAt?.seconds??null,r.updatedAt?.nanoseconds??null]);}
+function jdr90RentalFingerprint(r){return JSON.stringify([r.status,r.memberUid||'',r.accountId,r.gameId,r.slot,r.renterName,r.startDate,r.returnDate,r.startAt||null,r.returnAt||null,r.initialPaymentId||'',r.lastPaidExtensionId||'',r.estimatePaid??null,r.updatedAt?.seconds??null,r.updatedAt?.nanoseconds??null]);}
 async function jdr85Complete(id,markReturned,expectedUid,expectedFingerprint){
  if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
  const rr=doc(db,'psnRentals',id);
@@ -3588,7 +3591,7 @@ async function jdr91Review(name,uid,rows,phone){
  const matches=await jdr911Matches(name,uid,phone);
  if(uid){const m=await getDocFromServer(doc(db,'memberRewards',uid));if(!m.exists()||m.data().status!=='active')throw Error('Member restricted or not activated. Review membership before proceeding.');}
  for(const r of matches.values())if(uid&&r.memberUid===uid&&r.status==='blacklisted')throw Error('Confirmed member safety restriction. Review Customer Safety first.');
- const overdue=rows.filter(r=>r.status==='rented'&&r.returnDate&&r.returnDate<todayISO()&&(uid&&r.memberUid===uid||normalizeCustomerName(r.renterName)===key));
+ const overdue=rows.filter(r=>r.status==='rented'&&jdr93Overdue(r)&&(uid&&r.memberUid===uid||normalizeCustomerName(r.renterName)===key));
  if(!matches.size&&!overdue.length)return true;
  const details=[...matches.values()].map(r=>`${r.status.toUpperCase()} — ${r.customerName}${r.phoneMatch?" | EXACT PHONE MATCH":""}${r.facebookUrl?' | '+r.facebookUrl:''}`).concat(overdue.map(r=>`Overdue: ${r.renterName} — ${psnGameTitle(r.gameId)} — ${r.returnDate}`));
  return await jdrConfirm('CUSTOMER SAFETY REVIEW\n\n'+details.join('\n')+'\n\nA name or phone match is NOT proof of identity. Verify the Messenger profile or member identity. Cancel if confirmed blacklisted or uncertain. Continue only after manual review.');
@@ -3623,3 +3626,47 @@ async function jdr911Matches(name,uid,phone){
 {const base=$('blacklistName');const wrap=document.createElement('div');const label=document.createElement('label');label.htmlFor='jdr92SafetyPhone';label.textContent='Mobile number (09… or +country code)';const field=document.createElement('input');field.id='jdr92SafetyPhone';field.type='tel';field.maxLength=30;field.placeholder='09XX XXX XXXX';wrap.append(label,field);base.parentElement.after(wrap);}
 
 function jdr92Phone(raw){let s=String(raw||'').trim().replace(/[\s().-]/g,'');if(/^09\d{9}$/.test(s))s='+63'+s.slice(1);else if(/^639\d{9}$/.test(s))s='+'+s;if(/^\+63/.test(s)&&!/^\+639\d{9}$/.test(s))return '';return /^\+[1-9]\d{7,14}$/.test(s)?s:'';}
+
+// V9.3 — Philippine rental clock; legacy date fields remain unchanged.
+function jdr93Clock(value){
+ if(!value)return '';
+ const d=new Date(value);if(!Number.isFinite(d.getTime()))return '';
+ return new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(d);
+}
+function jdr93Fields(){
+ for(const [base,id,label] of [['psnStartDate','jdr93StartTime','Start time (PHT)'],['psnReturnDate','jdr93ReturnTime','Return time (PHT)']]){
+  if($(id))continue;
+  const wrap=document.createElement('div'), l=document.createElement('label'), input=document.createElement('input');
+  l.htmlFor=id;l.textContent=label;input.id=id;input.type='time';input.step=60;input.style.width='100%';wrap.append(l,input);$(base).after(wrap);
+ }
+}
+function jdr93Calculate(){
+ if($('psnRentalEditId').value)return;
+ const start=$('psnStartDate').value,plan=$('jdrSwapPlan').value;
+ if(!start||!['weekly','fortnight','single','unli'].includes(plan))return;
+ const d=new Date(start+'T00:00:00Z');if(!Number.isFinite(d.getTime()))return;
+ if(plan==='weekly'||plan==='fortnight')d.setUTCDate(d.getUTCDate()+(plan==='weekly'?7:14));
+ else {const day=d.getUTCDate();d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+1);const last=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth()+1,0)).getUTCDate();d.setUTCDate(Math.min(day,last));}
+ $('psnReturnDate').value=d.toISOString().slice(0,10);$('jdr93ReturnTime').value=$('jdr93StartTime').value;
+}
+function jdr93Prefill(r){
+ jdr93Fields();
+ $('jdr93StartTime').value=r?jdr93Clock(r.startAt):jdr93Clock(new Date());
+ $('jdr93ReturnTime').value=r?jdr93Clock(r.returnAt):$('jdr93StartTime').value;
+ if(!r){$('psnStartDate').value=todayISO();jdr93Calculate();}
+}
+function jdr93Times(start,end,fresh){
+ jdr93Fields();const a=$('jdr93StartTime').value,b=$('jdr93ReturnTime').value;
+ if(fresh&&(!start||!a||!b))throw Error('Start and return date/time required.');
+ if(a&&!start)throw Error('Start date required.');
+ const startAt=a?new Date(start+'T'+a+':00+08:00').toISOString():null;
+ const returnAt=b?new Date(end+'T'+b+':00+08:00').toISOString():null;
+ if(startAt&&returnAt&&returnAt<=startAt)throw Error('Return must be after rental start.');
+ return {startAt,returnAt};
+}
+function jdr93Extend(r,date){const t=jdr93Clock(r.returnAt);return {returnAt:t?new Date(date+'T'+t+':00+08:00').toISOString():null};}
+function jdr93Overdue(r){const t=r.returnAt?Date.parse(r.returnAt):NaN;return Number.isFinite(t)?t<=Date.now():!!r.returnDate&&r.returnDate<todayISO();}
+function jdr93Label(date,exact){return (date||'Not set')+(exact?' '+jdr93Clock(exact)+' PHT':'');}
+jdr93Fields();
+for(const id of ['psnStartDate','jdr93StartTime','jdrSwapPlan'])$(id).addEventListener('change',jdr93Calculate);
+$('psnRentalForm').addEventListener('reset',()=>setTimeout(()=>{if(!$('psnRentalEditId').value)jdr93Prefill(null);},0));
