@@ -859,7 +859,7 @@ function jdrPrefillAccountSlot(accountId,slot,rental){
  psnRentalGameChoices();
  $('psnRentalGame').value=jdrRentalScopeGameId||'';
  $('psnRentalSlot').value=slot;
- $('psnRenterName').value=rental?.renterName||'';
+ $('psnRenterName').value=rental?.renterName||'';$('jdr92RentalPhone').value=rental?.phoneNumber||'';
  $('psnStartDate').value=rental?.startDate||'';
  $('psnReturnDate').value=rental?.returnDate||'';
  $('psnRentalStatus').value=rental?.status||'rented';
@@ -2268,15 +2268,15 @@ async function deleteAllEvidence(recordId){
 function renderBlacklist(){
  const list=$("blacklistList");list.replaceChildren();
  const term=normalizeCustomerName($("blacklistSearch").value);
- const filtered=blacklistCache.filter(r=>!term||normalizeCustomerName(r.customerName).includes(term));
+ const phone=jdr92Phone($('blacklistSearch').value);const filtered=blacklistCache.filter(r=>!term||normalizeCustomerName(r.customerName).includes(term)||(phone&&jdr92Phone(r.phoneNumber)===phone));
  const match=$("blacklistMatches");match.replaceChildren();
  if(term){
-   const exact=blacklistCache.filter(r=>normalizeCustomerName(r.customerName)===term);
+   const exact=blacklistCache.filter(r=>normalizeCustomerName(r.customerName)===term||(phone&&jdr92Phone(r.phoneNumber)===phone));
    const message=document.createElement("p");
    message.className=exact.some(r=>r.status==="blacklisted")?"blacklist-flag":"";
    message.textContent=exact.length
-     ?`⚠️ ${exact.length} matching name record(s). Possible match only — verify Facebook profile and rental history.`
-     :"No exact name match. This does not verify identity or guarantee good standing.";
+     ?`⚠️ ${exact.length} matching customer record(s). Possible match only — verify Facebook profile and rental history.`
+     :"No exact name or phone match. This does not verify identity or guarantee good standing.";
    match.append(message);
  }
  if(!filtered.length){list.textContent="No matching customer records.";return;}
@@ -2287,7 +2287,7 @@ function renderBlacklist(){
    title.textContent=({blacklisted:"🔴 BLACKLISTED",warning:"🟡 WARNING",good:"🟢 GOOD STANDING"}[r.status]||"Record")+" — "+r.customerName;
    const info=document.createElement("small");info.textContent="Game: "+(r.gameName||"Not specified")+" • Reason: "+(r.reason||"Not specified");
    const date=document.createElement("small");date.textContent="Last updated: "+(r.updatedAt?.toDate?.()?.toLocaleString("en-PH")||"Pending");
-   row.append(title,info,date);
+   row.append(title,info,date);if(r.phoneNumber){const phone=document.createElement("small");phone.textContent="Mobile: "+r.phoneNumber;row.append(phone);}
    if(r.facebookUrl){const link=document.createElement("a");link.href=r.facebookUrl;link.textContent="↗ Facebook profile";link.target="_blank";link.rel="noopener noreferrer";row.append(link);}
    if(r.evidenceUrl){const link=document.createElement("a");link.href=r.evidenceUrl;link.textContent=" • ↗ Restricted evidence";link.target="_blank";link.rel="noopener noreferrer";row.append(link);}
    const gallery=document.createElement("div");gallery.className="evidence-gallery";
@@ -2297,7 +2297,7 @@ function renderBlacklist(){
    const actions=document.createElement("div");actions.className="blacklist-actions";
    const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit";
    edit.onclick=()=>{
-     $("blacklistEditId").value=r.id;$("blacklistName").value=r.customerName||"";
+     $("blacklistEditId").value=r.id;$("blacklistName").value=r.customerName||"";$("jdr92SafetyPhone").value=r.phoneNumber||"";
      $("blacklistFacebook").value=r.facebookUrl||"";$("blacklistGame").value=r.gameName||"";
      $("blacklistStatus").value=r.status||"warning";$("blacklistReason").value=r.reason||"";
      $("blacklistEvidence").value=r.evidenceUrl||"";
@@ -2329,7 +2329,8 @@ $("blacklistForm").addEventListener("submit",async e=>{
    if(auth.currentUser?.uid!==ADMIN_UID)throw Error("Admin sign-in required.");
    const customerName=$("blacklistName").value.trim(),reason=$("blacklistReason").value.trim();
    if(!customerName||!reason)throw Error("Customer name and incident reason are required.");
-   const data={customerName,normalizedName:normalizeCustomerName(customerName),
+   const rawPhone=$('jdr92SafetyPhone').value.trim(),phoneNumber=jdr92Phone(rawPhone);if(rawPhone&&!phoneNumber)throw Error('Invalid mobile number.');
+   const data={customerName,phoneNumber,normalizedName:normalizeCustomerName(customerName),
      facebookUrl:safeBlacklistUrl($("blacklistFacebook").value),
      gameName:$("blacklistGame").value.trim(),status:$("blacklistStatus").value,
      reason,evidenceUrl:safeBlacklistUrl($("blacklistEvidence").value),
@@ -2477,7 +2478,7 @@ function psnRender(){
   psnLine(card,"small","📧 "+(account?.email||"Account unavailable"));
   psnLine(card,"small",(r.status==="returned"?"🟢 Returned":r.returnDate&&r.returnDate<todayISO()?"🔴 Overdue":"🔴 Currently Rented")+" • Start: "+(r.startDate||"Not set")+" • Return: "+(r.returnDate||"Not set"));
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit Renter";
-  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
+  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
   card.append(edit);
   if(r.status==='rented'){
    psnLine(card,'small','Plan: '+(jdrSwapLabels[r.rentalPlan]||'Not configured')+' • Recorded swaps: '+(r.swapCount||0));
@@ -2613,7 +2614,7 @@ $("psnExtendApply").onclick=async()=>{
   const [accountList,rentalList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
   const accounts=accountList.docs.map(d=>({id:d.id,...d.data()}));
   const rentals=rentalList.docs.map(d=>({id:d.id,...d.data()}));
-  if(!await jdr91Review(rental.renterName,rental.memberUid,rentals.filter(r=>r.id!==rentalId)))return;
+  if(!await jdr91Review(rental.renterName,rental.memberUid,rentals.filter(r=>r.id!==rentalId),rental.phoneNumber))return;
   if(!await jdrConfirm(`Confirm payment received?\n\nRenter: ${rental.renterName}\nGame: ${psnGameTitle(rental.gameId)}\nAccount: ${psnAccounts.find(a=>a.id===rental.accountId)?.email||'Unknown'}\nSlot: ${psnSlotLabel(rental.slot)}\nExtension: ${label}\nReturn: ${currentReturn} → ${newReturn}\nPaid: ₱${amount.toFixed(2)}\n\nOther PSN renters will remain unchanged.`))return;
   const sameSlot=rentals.filter(r=>r.gameId===rental.gameId&&r.slot===rental.slot);
   const activeOnSameAccount=sameSlot.filter(r=>r.status==='rented'&&r.accountId===rental.accountId&&r.id!==rentalId);
@@ -2691,10 +2692,12 @@ $("psnRentalForm").onsubmit=async e=>{
   if(!renterName||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(returnDate))throw Error("Renter name and valid return date required.");
   if(startDate&&returnDate<startDate)throw Error("Return date must not be before start date.");
   if(status==="rented"&&psnRentals.some(r=>r.id!==id&&r.accountId===accountId&&r.gameId===gameId&&r.slot===slot&&r.status==="rented"))throw Error("This PSN account/game/slot already has an active renter.");
-  const data={accountId,gameId,slot,renterName,startDate,returnDate,status,updatedAt:serverTimestamp()};
+  const rawPhone=$('jdr92RentalPhone').value.trim(),phoneNumber=jdr92Phone(rawPhone);if((!id||rawPhone)&&!phoneNumber)throw Error('Enter a valid mobile number.');
+  const data={accountId,gameId,slot,renterName,startDate,returnDate,status,updatedAt:serverTimestamp(),...(phoneNumber?{phoneNumber}:{})};
   if(!id && $("jdr85Member").value) data.memberUid=$("jdr85Member").value;
   const old=psnRentals.find(r=>r.id===id);
   if(id){
+   if(status==='rented'&&phoneNumber&&phoneNumber!==old?.phoneNumber&&!await jdr91Review(renterName,old?.memberUid,psnRentals.filter(r=>r.id!==id),phoneNumber))return;
    if(old?.status!=="returned" && status==="returned")throw Error("Use Mark Returned to verify return proof and credit rewards.");
    if(old?.status==="returned" && status!=="returned")throw Error("Create a new rental instead of reopening a completed rental.");
    if(old?.status==='rented'&&(old.gameId!==gameId||old.accountId!==accountId||old.slot!==slot))throw Error('Use Swap Game for active assignment changes.');
@@ -2720,8 +2723,8 @@ $("psnRentalForm").onsubmit=async e=>{
    const [aList,rList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
    const accounts=aList.docs.map(d=>({id:d.id,...d.data()}));
    const rentals=rList.docs.map(d=>({id:d.id,...d.data()}));
-   if(!await jdr91Review(renterName,data.memberUid,rentals))return;
-   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${returnDate}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
+   if(!await jdr91Review(renterName,data.memberUid,rentals,phoneNumber))return;
+   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nMobile: ${phoneNumber}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${returnDate}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
    const sameSlot=rentals.filter(r=>r.gameId===gameId&&r.slot===slot);
    const rentalRef=doc(collection(db,'psnRentals'));
    const financeRef=doc(db,'adminFinanceTransactions',`rental_${rentalRef.id}`);
@@ -2839,7 +2842,7 @@ function renderPsnExpiryAlerts(){
   const title=document.createElement("strong");title.textContent=(days<0?"🚨 OVERDUE "+Math.abs(days)+" day(s)":days===0?"🔴 RETURN TODAY":days===1?"🟠 RETURN TOMORROW":"🟡 EXPIRING IN "+days+" DAYS")+" — "+(gameCache.has(r.gameId)?psnGameTitle(r.gameId):(r.gameName||"Game not linked"));
   const info=document.createElement("small");info.textContent=`👤 ${r.renterName} • ${psnSlotLabel(r.slot)} • 📧 ${psnAccounts.find(a=>a.id===r.accountId)?.email||"Unknown account"} • 📅 ${r.returnDate}`;
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit / Extend";
-  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
+  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
   const returned=document.createElement("button");returned.type="button";returned.textContent="✅ Mark Returned";
   returned.onclick=async()=>{if(!await jdrConfirm("Confirm that the PSN account was actually returned and disabled by "+r.renterName+"?"))return;returned.disabled=true;try{await jdrConfirmPsnReturn(r);await psnLog("Returned",r,"Confirmed by admin from PSN Rental Alert Center");await psnLoad();}catch(err){jdrNotice("Could not mark returned: "+err.message);returned.disabled=false;}};
   row.append(title,info,edit,returned);box.append(row);
@@ -2932,7 +2935,7 @@ function v42ShowRental(r){
   psnRentalGameChoices();
   $("psnRentalGame").value=r.gameId;
   $("psnRentalSlot").value=r.slot;
-  $("psnRenterName").value=r.renterName||"";
+  $("psnRenterName").value=r.renterName||"";$('jdr92RentalPhone').value=r.phoneNumber||'';
   $("psnStartDate").value=r.startDate||"";
   $("psnReturnDate").value=r.returnDate||"";
   $("psnRentalStatus").value=r.status;
@@ -3338,7 +3341,7 @@ async function jdrOpenSwap(r){
  btn.onclick=async()=>{if(!q('jdrSwapProof').checked){msg.textContent='Verify return proof first.';return;}const target=targets[Number(q('jdrSwapTarget').value)];if(!target)return;btn.disabled=close.disabled=true;try{
  const day=todayISO();if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin access required.');
  const [as,rs]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
- if(!await jdr91Review(r.renterName,r.memberUid,rs.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.id!==r.id))){btn.disabled=close.disabled=false;return;}
+ if(!await jdr91Review(r.renterName,r.memberUid,rs.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.id!==r.id),r.phoneNumber)){btn.disabled=close.disabled=false;return;}
  const gids=[r.gameId,target.gameId], ar=as.docs.filter(d=>(d.data().gameIds||[]).some(g=>gids.includes(g))).map(d=>d.ref), rr=rs.docs.filter(d=>d.id!==r.id&&(gids.includes(d.data().gameId)||d.data().accountId===target.accountId)).map(d=>d.ref);
  const ref=doc(db,'psnRentals',r.id),gr=gids.map(g=>doc(db,'games',g)),hr=doc(collection(db,'psnRentalHistory'));
  await runTransaction(db,async tx=>{const [current,g1,g2,...rest]=await Promise.all([tx.get(ref),...gr.map(x=>tx.get(x)),...ar.map(x=>tx.get(x)),...rr.map(x=>tx.get(x))]);if(!current.exists()||!g1.exists()||!g2.exists()||g2.data().status==='upcoming')throw Error('Rental or game unavailable.');const f=current.data();await jdr91MemberGuard(tx,f.memberUid);if(f.gameId!==r.gameId||f.accountId!==r.accountId||f.slot!==r.slot||f.returnDate!==r.returnDate)throw Error('Rental changed. Refresh.');const liveWarning=jdrSwapWarning(f,day);if(jdrSwapFingerprint(f)!==approvedFingerprint||liveWarning!==warning)throw Error('Swap eligibility changed. Close and reopen to review.');if(liveWarning&&!approval)throw Error('Admin approval required.');
@@ -3579,16 +3582,16 @@ function jdr88RankNotice(uid,r,items){if(!r)return;const k='jdr88-rank-'+uid;con
 })();
 
 // V9.1: on-demand safety review. No background reads or automatic blacklist.
-async function jdr91Review(name,uid,rows){
+async function jdr91Review(name,uid,rows,phone){
  if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
  const key=normalizeCustomerName(name);
- const matches=await jdr911Matches(name,uid);
+ const matches=await jdr911Matches(name,uid,phone);
  if(uid){const m=await getDocFromServer(doc(db,'memberRewards',uid));if(!m.exists()||m.data().status!=='active')throw Error('Member restricted or not activated. Review membership before proceeding.');}
  for(const r of matches.values())if(uid&&r.memberUid===uid&&r.status==='blacklisted')throw Error('Confirmed member safety restriction. Review Customer Safety first.');
  const overdue=rows.filter(r=>r.status==='rented'&&r.returnDate&&r.returnDate<todayISO()&&(uid&&r.memberUid===uid||normalizeCustomerName(r.renterName)===key));
  if(!matches.size&&!overdue.length)return true;
- const details=[...matches.values()].map(r=>`${r.status.toUpperCase()} — ${r.customerName}${r.facebookUrl?' | '+r.facebookUrl:''}`).concat(overdue.map(r=>`Overdue: ${r.renterName} — ${psnGameTitle(r.gameId)} — ${r.returnDate}`));
- return await jdrConfirm('CUSTOMER SAFETY REVIEW\n\n'+details.join('\n')+'\n\nA name match is NOT proof of identity. Verify the Messenger profile or member identity. Cancel if confirmed blacklisted or uncertain. Continue only after manual review.');
+ const details=[...matches.values()].map(r=>`${r.status.toUpperCase()} — ${r.customerName}${r.phoneMatch?" | EXACT PHONE MATCH":""}${r.facebookUrl?' | '+r.facebookUrl:''}`).concat(overdue.map(r=>`Overdue: ${r.renterName} — ${psnGameTitle(r.gameId)} — ${r.returnDate}`));
+ return await jdrConfirm('CUSTOMER SAFETY REVIEW\n\n'+details.join('\n')+'\n\nA name or phone match is NOT proof of identity. Verify the Messenger profile or member identity. Cancel if confirmed blacklisted or uncertain. Continue only after manual review.');
 }
 async function jdr91MemberGuard(tx,uid){
  if(!uid)return;
@@ -3597,21 +3600,26 @@ async function jdr91MemberGuard(tx,uid){
 }
 
 // V9.1.1 — fresh pre-save review and debounced inline advisory.
-async function jdr911Matches(name,uid){
+async function jdr911Matches(name,uid,phone){
  if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
  const key=normalizeCustomerName(name);
  // Include legacy records without normalizedName; one private collection read per check.
  const snap=await getDocsFromServer(collection(db,'customerSafety'));
  const matches=new Map();
- for(const d of snap.docs){const r=d.data();if(['warning','blacklisted'].includes(r.status)&&((key&&normalizeCustomerName(r.customerName)===key)||(uid&&r.memberUid===uid)))matches.set(d.id,r);}
+ for(const d of snap.docs){const r=d.data();if(['warning','blacklisted'].includes(r.status)&&((key&&normalizeCustomerName(r.customerName)===key)||(uid&&r.memberUid===uid)||(jdr92Phone(phone)&&jdr92Phone(r.phoneNumber)===jdr92Phone(phone))))matches.set(d.id,{...r,phoneMatch:!!jdr92Phone(phone)&&jdr92Phone(r.phoneNumber)===jdr92Phone(phone)});}
  return matches;
 }
 (function(){
  const input=$('psnRenterName'),member=$('jdr85Member'),form=$('psnRentalForm');if(!input||!form)return;
  const hint=document.createElement('div');hint.setAttribute('role','status');hint.style.cssText='display:none;margin:8px 0;padding:10px;border:1px solid #eabf42;border-radius:9px;background:#302719;color:#ffe18a;white-space:pre-wrap;font-size:13px';input.after(hint);
  let timer,seq=0;
- function check(){clearTimeout(timer);const token=++seq;hint.style.display='none';hint.textContent='';const name=input.value.trim(),uid=$('psnRentalEditId').value?psnRentals.find(r=>r.id===$('psnRentalEditId').value)?.memberUid:member?.value;if(name.length<3||auth.currentUser?.uid!==ADMIN_UID)return;
- timer=setTimeout(async()=>{try{const matches=await jdr911Matches(name,uid);if(token!==seq||input.value.trim()!==name||auth.currentUser?.uid!==ADMIN_UID)return;if(matches.size){hint.textContent='⚠️ CUSTOMER SAFETY WARNING\n'+[...matches.values()].map(r=>String(r.status).toUpperCase()+' — '+r.customerName).join('\n')+'\nPossible identity match. Verify before proceeding.';hint.style.display='block';}}catch(e){if(token===seq){hint.textContent='Safety preview unavailable. A fresh check is required before saving.';hint.style.display='block';}}},900);
+ function check(){clearTimeout(timer);const token=++seq;hint.style.display='none';hint.textContent='';const name=input.value.trim(),uid=$('psnRentalEditId').value?psnRentals.find(r=>r.id===$('psnRentalEditId').value)?.memberUid:member?.value;if((name.length<3&&!jdr92Phone($('jdr92RentalPhone').value))||auth.currentUser?.uid!==ADMIN_UID)return;
+ timer=setTimeout(async()=>{try{const matches=await jdr911Matches(name,uid,$("jdr92RentalPhone").value);if(token!==seq||input.value.trim()!==name||auth.currentUser?.uid!==ADMIN_UID)return;if(matches.size){hint.textContent='⚠️ CUSTOMER SAFETY WARNING\n'+[...matches.values()].map(r=>String(r.status).toUpperCase()+' — '+r.customerName+(r.phoneMatch?' | EXACT PHONE MATCH':'')).join('\n')+'\nPossible identity match. Verify before proceeding.';hint.style.display='block';}}catch(e){if(token===seq){hint.textContent='Safety preview unavailable. A fresh check is required before saving.';hint.style.display='block';}}},900);
  }
- input.addEventListener('input',check);member?.addEventListener('change',check);form.addEventListener('reset',()=>{clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';});onAuthStateChanged(auth,u=>{if(u?.uid!==ADMIN_UID){clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';}});
+ input.addEventListener('input',check);document.addEventListener('input',e=>{if(e.target.id==='jdr92RentalPhone')check();});member?.addEventListener('change',check);form.addEventListener('reset',()=>{clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';});onAuthStateChanged(auth,u=>{if(u?.uid!==ADMIN_UID){clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';}});
 })();
+{const base=$('psnRenterName');const wrap=document.createElement('div');const label=document.createElement('label');label.htmlFor='jdr92RentalPhone';label.textContent='Mobile number (09… or +country code)';const field=document.createElement('input');field.id='jdr92RentalPhone';field.type='tel';field.maxLength=30;field.placeholder='09XX XXX XXXX';wrap.append(label,field);base.parentElement.after(wrap);}
+
+{const base=$('blacklistName');const wrap=document.createElement('div');const label=document.createElement('label');label.htmlFor='jdr92SafetyPhone';label.textContent='Mobile number (09… or +country code)';const field=document.createElement('input');field.id='jdr92SafetyPhone';field.type='tel';field.maxLength=30;field.placeholder='09XX XXX XXXX';wrap.append(label,field);base.parentElement.after(wrap);}
+
+function jdr92Phone(raw){let s=String(raw||'').trim().replace(/[\s().-]/g,'');if(/^09\d{9}$/.test(s))s='+63'+s.slice(1);else if(/^639\d{9}$/.test(s))s='+'+s;if(/^\+63/.test(s)&&!/^\+639\d{9}$/.test(s))return '';return /^\+[1-9]\d{7,14}$/.test(s)?s:'';}
