@@ -3230,6 +3230,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
       autocomplete="name"
       style="width:100%;"
     >
+<label for="jdrRentalPhone" class="modal-label" style="display:block;margin-top:12px">Mobile number *</label><input id="jdrRentalPhone" type="tel" autocomplete="tel" maxlength="30" placeholder="09XX XXX XXXX or +country code" style="width:100%"><p class="rental-note">Used privately for rental coordination and customer safety checks. Shared with our team through Messenger.</p>
 
     <p class="rental-note">
       📌 Please use the same First
@@ -3444,6 +3445,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
       autocomplete="name"
       style="width:100%;"
     >
+<label for="jdrUpcomingPhone" class="modal-label" style="display:block;margin-top:12px">Mobile number *</label><input id="jdrUpcomingPhone" type="tel" autocomplete="tel" maxlength="30" placeholder="09XX XXX XXXX or +country code" style="width:100%"><p class="rental-note">Used privately for rental coordination and customer safety checks. Shared with our team through Messenger.</p>
 
     <p class="rental-note">
       📌 Please use the same First
@@ -4318,6 +4320,7 @@ try {
    HELPERS
    ========================================== */
 
+function jdr92Phone(raw){let s=String(raw||'').trim().replace(/[\s().-]/g,'');if(/^09\d{9}$/.test(s))s='+63'+s.slice(1);else if(/^639\d{9}$/.test(s))s='+'+s;if(/^\+63/.test(s)&&!/^\+639\d{9}$/.test(s))return '';return /^\+[1-9]\d{7,14}$/.test(s)?s:'';}
 function money(value) {
   if (value === null || value === undefined) {
     return "Price TBA";
@@ -4965,6 +4968,7 @@ function openRentalModal(game) {
 
   if ($("rentalCustomerName")) {
     $("rentalCustomerName").value = "";
+    $("jdrRentalPhone").value = "";
   }
 
   document.querySelectorAll(
@@ -5026,6 +5030,8 @@ continueRental?.addEventListener("click", async () => {
   const customerName =
     $("rentalCustomerName")?.value.trim() || "";
 
+  const phone = jdr92Phone($("jdrRentalPhone")?.value);
+  if (!phone) { alert("Enter a valid mobile number (09XXXXXXXXX or international +country code)."); $("jdrRentalPhone")?.focus(); return; }
   if (!customerName) {
     alert("Please enter your First and Last Name.");
     return;
@@ -5096,6 +5102,7 @@ ${waiting
   : "I would like to rent a game."}
 
 First and Last Name: ${customerName}
+Mobile Number: ${phone}
 Game: ${selectedGame.name}
 Rental Period: ${periodLabel(selectedPeriod)}
 Rental Plan: ${planLabel(selectedPeriod)}
@@ -5320,6 +5327,7 @@ function openUpcomingModal(game) {
 
   if ($("upcomingReservationCustomerName")) {
     $("upcomingReservationCustomerName").value = "";
+    $("jdrUpcomingPhone").value = "";
   }
 
   document.querySelectorAll(
@@ -5369,6 +5377,8 @@ continueUpcoming?.addEventListener("click", async () => {
   const customerName =
     $("upcomingReservationCustomerName")?.value.trim() || "";
 
+  const phone = jdr92Phone($("jdrUpcomingPhone")?.value);
+  if (!phone) { alert("Enter a valid mobile number (09XXXXXXXXX or international +country code)."); $("jdrUpcomingPhone")?.focus(); return; }
   if (!customerName) {
     alert("Please enter your First and Last Name.");
     return;
@@ -5425,6 +5435,7 @@ continueUpcoming?.addEventListener("click", async () => {
 I would like to reserve a slot / join the waiting list.
 
 First and Last Name: ${customerName}
+Mobile Number: ${phone}
 Game: ${game.name}
 Rental Period: ${periodLabel(selectedUpcomingPeriod)}
 Rental Plan: ${planLabel(selectedUpcomingPeriod)}
