@@ -4157,7 +4157,7 @@ onSnapshot(
 </script>
 
 
-<!-- PHASE 4.2: Customer Reviews — reliable timed auto-slide -->
+<!-- Customer Reviews: continuous motion -->
 <script>
 (() => {
   const track = document.getElementById('jdrReviewGrid');
@@ -4165,92 +4165,49 @@ onSnapshot(
   const next = document.getElementById('jdrReviewNext');
   const dots = document.getElementById('jdrReviewDots');
   if (!track || !prev || !next || !dots) return;
-
-  let cards = [];
-  let current = 0;
-  let timer = null;
-  let observer;
-  let resetting = false;
-  const INTERVAL_MS = 5000;
-
-  const getCards = () => [...track.children].filter(el =>
-    el.classList.contains('jdr-review-card') && !el.dataset.jdrClone
-  );
-  const stride = () => {
-    const first = cards[0];
-    return first ? first.getBoundingClientRect().width +
-      (parseFloat(getComputedStyle(track).gap) || 0) : 0;
-  };
-  const updateDots = () => {
-    [...dots.children].forEach((dot, i) => {
-      dot.classList.toggle('active', i === current);
-      dot.setAttribute('aria-current', String(i === current));
-    });
-  };
-  function moveTo(index, smooth = true) {
-    if (cards.length < 2) return;
-    current = ((index % cards.length) + cards.length) % cards.length;
-    track.scrollTo({left: current * stride(), behavior: smooth ? 'smooth' : 'instant'});
-    updateDots();
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const pause = document.createElement('button');
+  pause.type = 'button'; pause.className = 'jdr-carousel-arrow';
+  pause.textContent = 'Ⅱ'; pause.setAttribute('aria-label','Pause automatic reviews');
+  next.after(pause);
+  let cards=[], cycle=0, pos=0, last=0, until=0, paused=false, touching=false, target=null;
+  const speed=24;
+  const stride=()=>cards[0] ? cards[0].getBoundingClientRect().width+(parseFloat(getComputedStyle(track).gap)||0):0;
+  const mod=(n,m)=>((n%m)+m)%m;
+  function paint(){ if(!cycle)return; pos=mod(pos,cycle); track.scrollLeft=pos+cycle; }
+  function rebuild(){
+    observer.disconnect();
+    track.querySelectorAll('[data-jdr-clone]').forEach(x=>x.remove());
+    cards=[...track.children].filter(x=>x.classList.contains('jdr-review-card'));
+    dots.replaceChildren(); target=null; pos=0;
+    track.style.scrollSnapType='none'; track.style.scrollBehavior='auto';
+    cycle=cards.length*stride();
+    const active=cards.length>1 && cycle>track.clientWidth+1;
+    if(active){
+      const clone=card=>{const c=card.cloneNode(true); c.dataset.jdrClone='true'; c.setAttribute('aria-hidden','true'); c.querySelectorAll('a,button,[tabindex]').forEach(x=>x.tabIndex=-1); return c;};
+      track.prepend(...cards.map(clone)); track.append(...cards.map(clone)); paint();
+    }else{cycle=0;track.scrollLeft=0;}
+    prev.disabled=next.disabled=pause.disabled=!active;
+    observer.observe(track,{childList:true});
   }
-  function stop() {
-    if (timer !== null) clearInterval(timer);
-    timer = null;
-  }
-  function start() {
-    stop();
-    if (cards.length > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) timer = setInterval(() => {
-      if (!document.hidden && !track.matches(":hover") && !track.contains(document.activeElement)) moveTo(current + 1);
-    }, INTERVAL_MS);
-  }
-  function rebuild() {
-    if (resetting) return;
-    resetting = true;
-    if (observer) observer.disconnect();
-    track.querySelectorAll('[data-jdr-clone]').forEach(el => el.remove());
-    cards = getCards();
-    current = 0;
-    dots.replaceChildren();
-    cards.forEach((_, i) => {
-      const dot = document.createElement('button');
-      dot.type = 'button';
-      dot.className = 'jdr-carousel-dot';
-      dot.setAttribute('aria-label', 'Show review ' + (i + 1));
-      dot.addEventListener('click', () => { moveTo(i); start(); });
-      dots.appendChild(dot);
-    });
-    // Clone cards only in the browser for enough scrolling space.
-    if (cards.length > 1) {
-      cards.forEach(card => {
-        const clone = card.cloneNode(true);
-        clone.dataset.jdrClone = 'true';
-        clone.setAttribute('aria-hidden', 'true');
-        clone.querySelectorAll('a,button,[tabindex]').forEach(el => el.tabIndex = -1);
-        track.appendChild(clone);
-      });
+  function move(dir){if(!cycle)return;target=pos+dir*stride();until=performance.now()+2500;if(reduced.matches){pos=target;target=null;paint();}}
+  prev.addEventListener('click',()=>move(-1)); next.addEventListener('click',()=>move(1));
+  pause.addEventListener('click',()=>{paused=!paused;pause.textContent=paused?'▶':'Ⅱ';pause.setAttribute('aria-label',paused?'Play automatic reviews':'Pause automatic reviews');});
+  track.addEventListener('touchstart',()=>{touching=true;target=null;},{passive:true});
+  const release=()=>{touching=false;until=performance.now()+2500;};
+  track.addEventListener('touchend',release,{passive:true});track.addEventListener('touchcancel',release,{passive:true});
+  function frame(now){
+    const dt=Math.min((now-last)/1000,.05);last=now;
+    if(cycle && !document.hidden){
+      if(touching || (now<until && target===null)){pos=mod(track.scrollLeft-cycle,cycle);}
+      else if(target!==null){const d=target-pos;const step=d*Math.min(1,dt*8);pos+=step;if(Math.abs(d)<.6){pos=target;target=null;}const before=pos;paint();if(target!==null)target+=pos-before;}
+      else if(!paused&&!reduced.matches&&!track.matches(':hover')&&!track.contains(document.activeElement)){pos+=speed*dt;paint();}
     }
-    track.style.scrollSnapType = 'none';
-    track.style.scrollBehavior = 'auto';
-    track.scrollLeft = 0;
-    prev.disabled = next.disabled = cards.length < 2;
-    updateDots();
-    if (observer) observer.observe(track, {childList:true});
-    resetting = false;
-    start();
+    requestAnimationFrame(frame);
   }
-  prev.addEventListener('click', () => { moveTo(current - 1); start(); });
-  next.addEventListener('click', () => { moveTo(current + 1); start(); });
-  // Firebase replaces the cards asynchronously; rebuild after new reviews arrive.
-  let pending = false;
-  observer = new MutationObserver(() => {
-    if (pending || resetting) return;
-    pending = true;
-    queueMicrotask(() => { pending = false; rebuild(); });
-  });
-  window.addEventListener('resize', () => {
-    if (cards.length) moveTo(current, false);
-  });
-  rebuild();
+  const observer=new MutationObserver(rebuild);
+  window.addEventListener('resize',rebuild);
+  rebuild();requestAnimationFrame(frame);
 })();
 </script>
 
