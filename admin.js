@@ -1,7 +1,7 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
 import {getAuth,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 import {
-  getFirestore,collection,doc,getDocs,onSnapshot,query,orderBy,limit,where,
+  getFirestore,collection,doc,getDocs,getDocsFromServer,getDocFromServer,onSnapshot,query,orderBy,limit,where,
   setDoc,getDoc,updateDoc,deleteDoc,writeBatch,runTransaction,serverTimestamp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import {getStorage,ref as storageRef,uploadBytes,getBlob,deleteObject} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js";
@@ -2608,13 +2608,13 @@ $("psnExtendApply").onclick=async()=>{
   const currentReturn=rental.returnDate;
   const newReturn=jdrAddPaidExtensionDate(currentReturn,period);
   const label=period==='month'?'1 Month':'1 Week';
-  if(!await jdrConfirm(`Confirm payment received?\n\nRenter: ${rental.renterName}\nGame: ${psnGameTitle(rental.gameId)}\nAccount: ${psnAccounts.find(a=>a.id===rental.accountId)?.email||'Unknown'}\nSlot: ${psnSlotLabel(rental.slot)}\nExtension: ${label}\nReturn: ${currentReturn} → ${newReturn}\nPaid: ₱${amount.toFixed(2)}\n\nOther PSN renters will remain unchanged.`))return;
   jdrPaidExtensionBusy=true;btn.disabled=true;message.textContent='⏳ Verifying records and confirming payment…';
   // Load ALL account/rental records; aggregate across independent PSN accounts.
   const [accountList,rentalList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
   const accounts=accountList.docs.map(d=>({id:d.id,...d.data()}));
   const rentals=rentalList.docs.map(d=>({id:d.id,...d.data()}));
   if(!await jdr91Review(rental.renterName,rental.memberUid,rentals.filter(r=>r.id!==rentalId)))return;
+  if(!await jdrConfirm(`Confirm payment received?\n\nRenter: ${rental.renterName}\nGame: ${psnGameTitle(rental.gameId)}\nAccount: ${psnAccounts.find(a=>a.id===rental.accountId)?.email||'Unknown'}\nSlot: ${psnSlotLabel(rental.slot)}\nExtension: ${label}\nReturn: ${currentReturn} → ${newReturn}\nPaid: ₱${amount.toFixed(2)}\n\nOther PSN renters will remain unchanged.`))return;
   const sameSlot=rentals.filter(r=>r.gameId===rental.gameId&&r.slot===rental.slot);
   const activeOnSameAccount=sameSlot.filter(r=>r.status==='rented'&&r.accountId===rental.accountId&&r.id!==rentalId);
   if(activeOnSameAccount.length)throw Error('This PSN account has conflicting active assignments for this game/slot. Resolve these first.');
@@ -2716,12 +2716,12 @@ $("psnRentalForm").onsubmit=async e=>{
    const amount=Number($("jdrNewRentalAmount").value);
    if(!Number.isFinite(amount)||amount<=0||amount>100000000||Math.round(amount*100)!==amount*100)throw Error("Enter the actual confirmed payment (up to 2 decimals).");
    const note=$("jdrNewRentalNote").value.trim();
-   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${returnDate}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
    // Use a single transaction for rental, finance, history and aggregate public availability.
    const [aList,rList]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
    const accounts=aList.docs.map(d=>({id:d.id,...d.data()}));
    const rentals=rList.docs.map(d=>({id:d.id,...d.data()}));
    if(!await jdr91Review(renterName,data.memberUid,rentals))return;
+   if(!await jdrConfirm(`Confirm payment received and save NEW rental?\n\nRenter: ${renterName}\nGame: ${psnGameTitle(gameId)}\nPSN: ${psnAccounts.find(a=>a.id===accountId)?.email||''}\nSlot: ${psnSlotLabel(slot)}\nReturn: ${returnDate}\nPaid: ₱${amount.toFixed(2)}\n\nThis will create ONE rental and ONE income entry.`))return;
    const sameSlot=rentals.filter(r=>r.gameId===gameId&&r.slot===slot);
    const rentalRef=doc(collection(db,'psnRentals'));
    const financeRef=doc(db,'adminFinanceTransactions',`rental_${rentalRef.id}`);
@@ -3582,10 +3582,8 @@ function jdr88RankNotice(uid,r,items){if(!r)return;const k='jdr88-rank-'+uid;con
 async function jdr91Review(name,uid,rows){
  if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
  const key=normalizeCustomerName(name);
- const jobs=[getDocs(query(collection(db,'customerSafety'),where('normalizedName','==',key)))];
- if(uid)jobs.push(getDocs(query(collection(db,'customerSafety'),where('memberUid','==',uid))));
- const snaps=await Promise.all(jobs), matches=new Map();
- for(const snap of snaps)for(const d of snap.docs){const r=d.data();if(['warning','blacklisted'].includes(r.status))matches.set(d.id,r);}
+ const matches=await jdr911Matches(name,uid);
+ if(uid){const m=await getDocFromServer(doc(db,'memberRewards',uid));if(!m.exists()||m.data().status!=='active')throw Error('Member restricted or not activated. Review membership before proceeding.');}
  for(const r of matches.values())if(uid&&r.memberUid===uid&&r.status==='blacklisted')throw Error('Confirmed member safety restriction. Review Customer Safety first.');
  const overdue=rows.filter(r=>r.status==='rented'&&r.returnDate&&r.returnDate<todayISO()&&(uid&&r.memberUid===uid||normalizeCustomerName(r.renterName)===key));
  if(!matches.size&&!overdue.length)return true;
@@ -3597,3 +3595,23 @@ async function jdr91MemberGuard(tx,uid){
  const [m,b]=await Promise.all([tx.get(doc(db,'memberRewards',uid)),tx.get(doc(db,'customerSafety','member_'+uid))]);
  if(!m.exists()||m.data().status!=='active'||(b.exists()&&b.data().status==='blacklisted'))throw Error('Member restricted or not activated. Review membership before proceeding.');
 }
+
+// V9.1.1 — fresh pre-save review and debounced inline advisory.
+async function jdr911Matches(name,uid){
+ if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
+ const key=normalizeCustomerName(name);
+ // Include legacy records without normalizedName; one private collection read per check.
+ const snap=await getDocsFromServer(collection(db,'customerSafety'));
+ const matches=new Map();
+ for(const d of snap.docs){const r=d.data();if(['warning','blacklisted'].includes(r.status)&&((key&&normalizeCustomerName(r.customerName)===key)||(uid&&r.memberUid===uid)))matches.set(d.id,r);}
+ return matches;
+}
+(function(){
+ const input=$('psnRenterName'),member=$('jdr85Member'),form=$('psnRentalForm');if(!input||!form)return;
+ const hint=document.createElement('div');hint.setAttribute('role','status');hint.style.cssText='display:none;margin:8px 0;padding:10px;border:1px solid #eabf42;border-radius:9px;background:#302719;color:#ffe18a;white-space:pre-wrap;font-size:13px';input.after(hint);
+ let timer,seq=0;
+ function check(){clearTimeout(timer);const token=++seq;hint.style.display='none';hint.textContent='';const name=input.value.trim(),uid=$('psnRentalEditId').value?psnRentals.find(r=>r.id===$('psnRentalEditId').value)?.memberUid:member?.value;if(name.length<3||auth.currentUser?.uid!==ADMIN_UID)return;
+ timer=setTimeout(async()=>{try{const matches=await jdr911Matches(name,uid);if(token!==seq||input.value.trim()!==name||auth.currentUser?.uid!==ADMIN_UID)return;if(matches.size){hint.textContent='⚠️ CUSTOMER SAFETY WARNING\n'+[...matches.values()].map(r=>String(r.status).toUpperCase()+' — '+r.customerName).join('\n')+'\nPossible identity match. Verify before proceeding.';hint.style.display='block';}}catch(e){if(token===seq){hint.textContent='Safety preview unavailable. A fresh check is required before saving.';hint.style.display='block';}}},900);
+ }
+ input.addEventListener('input',check);member?.addEventListener('change',check);form.addEventListener('reset',()=>{clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';});onAuthStateChanged(auth,u=>{if(u?.uid!==ADMIN_UID){clearTimeout(timer);++seq;hint.style.display='none';hint.textContent='';}});
+})();
