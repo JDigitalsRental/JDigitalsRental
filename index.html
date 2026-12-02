@@ -3832,6 +3832,7 @@ import {
   query,
   where,
   onSnapshot,
+  getDocs,
   doc,
   writeBatch,
   serverTimestamp
@@ -3861,7 +3862,7 @@ const db = getFirestore(app);
    ========================================== */
 const reviewGrid = document.getElementById("jdrReviewGrid");
 if (reviewGrid) {
-  onSnapshot(query(collection(db, "reviews"), where("published", "==", true)), snapshot => {
+  const loadReviews = () => getDocs(query(collection(db, "reviews"), where("published", "==", true))).then(snapshot => {
     const reviews = snapshot.docs.map(d => ({ id: d.id, ...d.data() }))
       .filter(r => r.published === true || r.isPublished === true || r.status === "published")
       .sort((a,b) => {
@@ -3903,6 +3904,12 @@ if (reviewGrid) {
     p.textContent = "Reviews are temporarily unavailable. You can read them on our Facebook Page.";
     reviewGrid.appendChild(p);
   });
+  if ("IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { observer.disconnect(); loadReviews(); }
+    }, {rootMargin: "300px"});
+    observer.observe(reviewGrid);
+  } else loadReviews();
 }
 
 /* ==========================================
@@ -4083,6 +4090,7 @@ onSnapshot(
 
 window.waitingListCounts = {};
 
+function startWaitingCounts() {
 onSnapshot(
   collection(db, "publicWaitingList"),
 
@@ -4155,6 +4163,12 @@ onSnapshot(
 
   }
 );
+}
+if (document.visibilityState === "visible") startWaitingCounts();
+else {
+  const startVisible = () => { if (document.visibilityState === "visible") { document.removeEventListener("visibilitychange", startVisible); startWaitingCounts(); } };
+  document.addEventListener("visibilitychange", startVisible);
+}
 
 </script>
 
@@ -7007,11 +7021,13 @@ el('reset').onclick=()=>run(async()=>{if(!el('email').reportValidity()) {msg('En
 el('resend').onclick=()=>run(async()=>{await sendEmailVerification(auth.currentUser);msg('Verification email sent. Check your inbox or spam.');});el('refresh').onclick=()=>run(async()=>{await reload(auth.currentUser);await auth.currentUser.getIdToken(true);paint(auth.currentUser);await syncMember(auth.currentUser);msg(auth.currentUser.emailVerified?'Email verified successfully.':'Email not yet verified.');});el('logout').onclick=()=>run(async()=>{await signOut(auth);mode(false);msg('Signed out. You can continue as a guest.');});const memberDb=getFirestore(getApp());
 let syncVersion=0;
 let jdr86Reward=null;
+const jdr89ProfileCooldown=new Map();
 async function syncMember(u){
  const version=++syncVersion;jdr86Reward=null;
  const current=()=>version===syncVersion&&auth.currentUser?.uid===u?.uid;
  el('redeemstatus').textContent='';el('membercard').hidden=true;el('historyout').textContent='';el('pointsout').textContent='';clubTab('overview');el('retry').hidden=true;el('syncstatus').textContent='';
  if(!u||!u.emailVerified)return;
+ if(Date.now()<(jdr89ProfileCooldown.get(u.uid)||0)){el('syncstatus').textContent='Service temporarily busy. Please retry in 5 minutes.';el('retry').hidden=false;return;}
  el('syncstatus').textContent='Loading member profile…';
  try{
   await u.getIdToken(true);
@@ -7038,7 +7054,7 @@ async function syncMember(u){
   const redeem=[800,400,200,100].find(n=>n<=Number(r?.points||0));el('discount').textContent=r?.status==='active'?'₱'+(redeem?redeem/4:0):'—';
   el('multiplier').textContent=r?.status==='active'?[1,1.1,1.25,1.5,2][tier]+'× reward points multiplier':'Rewards require active membership.';
   document.getElementById('jdr87-records').textContent='';document.getElementById('jdr87-eligibility').textContent=r?.status!=='active'?'VIP benefits require active membership.':tier===0?'Bronze: earn points to unlock VIP benefits.': ['','Silver: ₱25 birthday voucher and exclusive promos.','Gold: ₱50 birthday voucher, exclusive promos and priority waiting list.','Platinum: ₱75 birthday voucher, exclusive promos, priority waiting list, early reservations and 1 monthly bonus swap.','Legendary: ₱100 birthday voucher, exclusive promos, priority waiting list, early reservations, 2 monthly bonus swaps and VIP support.'][tier];el('membercard').hidden=false;el('syncstatus').textContent='Member profile loaded.';
- }catch(e){if(current()){console.error('Member profile sync',e);el('syncstatus').textContent='Unable to load member profile ('+(e.code||'error')+').';el('retry').hidden=false;}}
+ }catch(e){if(String(e.code||'').includes('resource-exhausted'))jdr89ProfileCooldown.set(u.uid,Date.now()+300000);if(current()){console.error('Member profile sync',e);el('syncstatus').textContent='Unable to load member profile ('+(e.code||'error')+').';el('retry').hidden=false;}}
 }
 async function clubHistory(kind){const u=auth.currentUser,v=syncVersion;if(!u?.emailVerified)return;const out=el(kind==='rentals'?'historyout':'pointsout');out.textContent='Loading…';try{const c=kind==='rentals'?'memberRentalHistory':'memberPointsHistory';const snap=await getDocs(query(collection(memberDb,c,u.uid,'records'),orderBy(kind==='rentals'?'updatedAt':'createdAt','desc'),limit(30)));if(auth.currentUser?.uid!==u.uid||v!==syncVersion)return;out.replaceChildren();const add=(tag,t,parent=out,cls='')=>{const n=document.createElement(tag);n.textContent=t;if(cls)n.className=cls;parent.append(n);return n;};if(kind==='rentals'){const active=snap.docs.filter(d=>d.data().status==='rented'),past=snap.docs.filter(d=>d.data().status!=='rented');add('p','Smart Rental Dashboard · V8.6.1',out,'jdr86-tag');add('h3','Active Rentals');if(!active.length)add('p','No active rentals right now. Your countdown and request buttons will appear here when a rental is linked to your membership.',out,'club-record');const activeList=add('div','',out);add('h3','Completed Rental History');if(!past.length)add('p','No previous rentals yet.');const pastList=add('div','',out);for(const d of [...active,...past]){const r=d.data(),card=add('div','',r.status==='rented'?activeList:pastList,'club-record');add('strong',r.gameName||'Game',card);add('p',[(r.slot==='trophy'?'Trophy':r.slot==='nontrophy'?'Non-Trophy':r.slot),(r.status==='rented'?'Currently Rented':r.status==='returned'?'Returned':r.status)].filter(Boolean).join(' · '),card);add('p','Recorded return date: '+(r.returnDate||'Not assigned'),card);if(r.status==='rented'){card.classList.add('jdr86-active');add('p','CURRENT RENTAL',card,'jdr86-tag');if(/^\d{4}-\d{2}-\d{2}$/.test(r.returnDate||'')){const clock=add('p','',card,'jdr86-clock');clock.dataset.expiry=r.returnDate;jdr86Tick();}const reward=jdr86Reward,life=Number(reward?.lifetimePoints||0),mult=life>=10000?2:life>=5000?1.5:life>=2500?1.25:life>=1000?1.1:1;add('p',reward?.status!=='active'?'Rewards require active membership.':Number.isFinite(r.estimatePaid)?'Estimated rewards: +'+Math.floor(Math.floor(r.estimatePaid/10)*mult+1e-9)+' points (subject to payment and return verification)':'Estimated rewards: awaiting payment information',card);const actions=add('div','',card,'jdr86-actions');for(const action of ['Extension','Game Swap']){const b=add('button','Request '+action,actions);b.type='button';b.onclick=()=>{const message='Hi JDigitalsRental! I would like to request a '+action.toLowerCase()+'. Game: '+(r.gameName||'Game')+' | Slot: '+(r.slot||'')+' | Return date: '+(r.returnDate||'')+' | Rental ID: '+d.id;const panel=add('div','',card,'club-record');const t=add('textarea','',panel);t.value=message;t.readOnly=true;t.rows=4;const copy=add('button','Copy request',panel);copy.type='button';copy.onclick=async()=>{try{await navigator.clipboard.writeText(message);copy.textContent='Copied';}catch{t.select();copy.textContent='Select and copy message';}};const link=add('a','Open Facebook Page',panel,'club-contact');link.href='https://www.facebook.com/share/1DajrF4mTy/';link.target='_blank';link.rel='noopener noreferrer';add('p','Send the message to our page. Subject to admin approval and availability.',panel);actions.querySelectorAll('button').forEach(x=>x.disabled=true);};}} }}else{add('h3','Points history');if(!snap.size)add('p','No transactions');for(const d of snap.docs){const r=d.data(),card=add('div','',out,'club-record'),delta=Number(r.delta||0);add('strong',({redeem:'Discount redeemed',adjust:'Points adjustment',activate:'Membership activated',rental:'Rental reward',status:'Status update'})[r.kind]||'Transaction',card);add('p',(delta>0?'+':'')+delta+' points',card,delta<0?'club-negative':'club-positive');add('p',r.createdAt?.toDate?.().toLocaleDateString('en-PH')||'',card);}}add('p',kind==='rentals'?'Showing up to 30 recent records. Rental dates reflect the last linked record.':'Showing up to 30 recent transactions.');}catch(e){if(v===syncVersion)out.textContent='Unable to load history. Try again.';}}
 
@@ -7074,12 +7090,12 @@ function jdr88Center(host,scope,fetchItems){
  const root=document.createElement('section');root.className='jdr881-panel';root.style.cssText='box-sizing:border-box;width:100%;background:linear-gradient(150deg,#10243d,#091525);color:#e7f2ff;border:1px solid #315b83;border-radius:18px;padding:16px;margin:10px 0;text-align:left;box-shadow:0 12px 30px #0005;';root.hidden=true;
  const make=(tag,t,parent=root)=>{const n=document.createElement(tag);n.textContent=t;parent.append(n);return n;};
  const bell=make('button','🔔 Member notifications',host);bell.type='button';bell.style.cssText='background:#12365b;color:white;border:1px solid #4988bd;border-radius:10px;padding:10px;margin:5px;';host.append(root);
- const heading=make('h3','Notifications · V8.8.1');heading.style.cssText='font-size:19px;margin:0 0 6px;color:#f1f7ff';const note=make('p','Open or refresh to check recent activity. Read status is saved on this browser.');const refresh=make('button','Refresh'),all=make('button','Mark all as read'),close=make('button','Close');for(const b of [refresh,all,close]){b.type='button';b.style.cssText='background:#173b60;color:white;border:1px solid #497ba8;border-radius:8px;padding:8px;margin:3px;';}note.style.cssText='font-size:12px;color:#a8c4e0;margin:8px 0 12px';const list=make('div','');list.style.cssText='max-height: min(42vh,420px);overflow:auto;overscroll-behavior:contain;margin-top:10px';let items=[],owner='',serial=0,loaded=false;
+ const heading=make('h3','Notifications · V8.8.1');heading.style.cssText='font-size:19px;margin:0 0 6px;color:#f1f7ff';const note=make('p','Open or refresh to check recent activity. Read status is saved on this browser.');const refresh=make('button','Refresh'),all=make('button','Mark all as read'),close=make('button','Close');for(const b of [refresh,all,close]){b.type='button';b.style.cssText='background:#173b60;color:white;border:1px solid #497ba8;border-radius:8px;padding:8px;margin:3px;';}note.style.cssText='font-size:12px;color:#a8c4e0;margin:8px 0 12px';const list=make('div','');list.style.cssText='max-height: min(42vh,420px);overflow:auto;overscroll-behavior:contain;margin-top:10px';let items=[],owner='',serial=0,loaded=false,busy=false,lastAttempt=0;
  const key=()=> 'jdr88-seen-'+owner;const seen=()=>{try{return new Set(JSON.parse(localStorage.getItem(key())||'[]'));}catch{return new Set();}};let fallback=new Set();
  function save(ids){const s=new Set([...seen(),...fallback,...ids]);fallback=s;try{localStorage.setItem(key(),JSON.stringify([...s].slice(-1000)));}catch{}paint();}
  function paint(){const s=new Set([...seen(),...fallback]);const unread=items.filter(x=>!s.has(x.id)).length;bell.textContent='🔔 Member notifications'+(loaded?' ('+unread+')':'');bell.setAttribute('aria-expanded',String(!root.hidden));list.replaceChildren();if(!items.length)make('p','No recent notifications.',list);for(const x of items){const read=s.has(x.id),due=x.title.startsWith('Rental due')||x.title==='Rental overdue';const card=make('div','',list);card.style.cssText='display:flex;gap:10px;align-items:flex-start;padding:12px;margin:7px 0;border:1px solid '+(read?'#29445e':'#407eae')+';border-radius:13px;background:'+(read?'#101e30':'#143451');const symbol=due?'⏰':/declined/.test(x.title)?'✕':/rank/.test(x.title.toLowerCase())?'🏆':/member registered/i.test(x.title)?'👤':'🎁';const icon=make('span',symbol,card);icon.style.cssText='flex:0 0 34px;height:34px;display:grid;place-items:center;border-radius:10px;background:#234765;color:#a9d9ff;font-size:18px';const body=make('div','',card);body.style.cssText='flex:1;min-width:0;overflow-wrap:anywhere';const title=make('strong',(read?'':'● ')+x.title,body);title.style.cssText='font-size:14px;color:#f0f7ff';const detail=make('p',x.detail,body);detail.style.cssText='font-size:13px;color:#c5d8ec;margin:5px 0';if(x.time){const date=make('small',(due?'Rental record updated: ':'')+new Date(x.time).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PHT',body);date.style.cssText='display:block;color:#a1b9d2;font-size:11px';}if(!read){const b=make('button','✓ Mark as read',body);b.type='button';b.style.cssText='display:inline-block;background:#102b48;color:#a8d9ff;border:1px solid #4279a5;border-radius:8px;padding:7px 10px;margin:8px 0 0;font-size:12px;cursor:pointer';b.onclick=()=>save([x.id]);}}}
- function reset(){serial++;items=[];owner='';fallback=new Set();loaded=false;root.hidden=true;bell.textContent='🔔 Member notifications';list.replaceChildren();note.textContent='Open or refresh to check recent activity.';refresh.disabled=false;}
- async function load(){const uid=scope();if(!uid){reset();return;}if(owner!==uid){items=[];fallback=new Set();owner=uid;loaded=false;}const v=++serial;refresh.disabled=true;note.textContent='Checking recent activity…';try{const result=await fetchItems(uid);if(v!==serial||scope()!==uid)return;items=[...new Map(result.items.map(x=>[x.id,x])).values()].sort((a,b)=>b.time-a.time);loaded=true;paint();note.textContent=(result.errors.length?'Some sources unavailable: '+result.errors.join(', ')+'. ':'')+'Recent records only · read status on this browser.';}catch(e){if(v===serial)note.textContent='Unable to refresh. Try again.';}finally{if(v===serial)refresh.disabled=false;}}
+ function reset(){serial++;items=[];owner='';fallback=new Set();loaded=false;busy=false;lastAttempt=0;root.hidden=true;bell.textContent='🔔 Member notifications';list.replaceChildren();note.textContent='Open or refresh to check recent activity.';refresh.disabled=false;}
+ async function load(){const uid=scope();if(!uid){reset();return;}if(owner!==uid){reset();root.hidden=false;owner=uid;}if(busy)return;if(lastAttempt&&Date.now()-lastAttempt<60000){note.textContent='Please wait one minute between checks. Showing the last loaded activity.';return;}busy=true;lastAttempt=Date.now();const v=++serial;refresh.disabled=true;note.textContent='Checking recent activity…';try{const result=await fetchItems(uid);if(v!==serial||scope()!==uid)return;items=[...new Map(result.items.map(x=>[x.id,x])).values()].sort((a,b)=>b.time-a.time);loaded=true;paint();note.textContent=(result.errors.length?'Some sources unavailable: '+result.errors.join(', ')+'. ':'')+'Recent records only · read status on this browser.';}catch(e){if(v===serial)note.textContent='Unable to refresh. Try again.';}finally{if(v===serial){busy=false;refresh.disabled=false;}}}
  bell.onclick=()=>{root.hidden=!root.hidden;bell.setAttribute('aria-expanded',String(!root.hidden));if(!root.hidden&&(!loaded||owner!==scope()))load();};refresh.onclick=load;all.onclick=()=>save(items.map(x=>x.id));close.onclick=()=>{root.hidden=true;bell.setAttribute('aria-expanded','false');bell.focus();};return {reset,bell};
 }
 function jdr88Time(v){return v?.toMillis?.()||0;}
