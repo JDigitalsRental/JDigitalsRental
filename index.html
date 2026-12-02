@@ -2422,6 +2422,25 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
 #jdrPremiumTrust #reviews .jdr-review-disclaimer{margin:8px 0 0;text-align:center;font-size:11px}
 @media(max-width:600px){#jdrPremiumTrust #reviews{padding-top:15px!important;margin-top:12px!important}#jdrPremiumTrust #reviews .jdr-review-card{padding:16px!important}}
 </style>
+<style id="jdr-dual-brand-style">
+.topbar .brand { flex-shrink:0; white-space:nowrap; gap:9px; }
+.topbar .jdr-rentplay-brand { display:inline-flex; align-items:center; gap:6px; border-left:1px solid #52708f; padding-left:12px; color:#f5f9ff; font-size:inherit; font-weight:900; letter-spacing:-.5px; }
+.topbar .jdr-rentplay-accent { color:#ff4258; }
+.topbar .jdr-rentplay-mark { font-size:1.25em; font-weight:950; color:#ff4258; line-height:1; }
+@media (min-width:901px) and (max-width:1250px) {
+ .topbar { flex-wrap:wrap; justify-content:center; gap:8px 18px; }
+ .topbar nav { order:3; flex-basis:100%; justify-content:center; flex-wrap:wrap; }
+}
+@media (max-width:900px) {
+ .topbar .brand { font-size:clamp(12px,3.3vw,17px); gap:7px; }
+ .topbar .jdr-rentplay-brand { padding-left:8px; gap:4px; }
+}
+@media (max-width:360px) {
+ .topbar .brand-logo { width:32px; height:32px; }
+ .topbar .brand { gap:5px; font-size:11px; }
+ .topbar .jdr-rentplay-brand { padding-left:6px; }
+}
+</style>
 </head>
 
 <body>
@@ -2442,6 +2461,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
     <span>
       JDigitals<span class="gold">Rental</span>
     </span>
+    <span class="jdr-rentplay-brand"><span class="jdr-rentplay-mark" aria-hidden="true">RP</span><span>RENT<span class="jdr-rentplay-accent">PLAY</span> PH</span></span>
   </a>
 
   <nav>
