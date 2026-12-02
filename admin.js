@@ -206,9 +206,9 @@ function renderHistory(){
     selected.length>historyVisible?"block":"none";
 }
 
-async function loadActivityHistory(){
+async function loadActivityHistory(startupReads=null){
   try{
-    const snapshot=await getDocs(collection(db,"rentalActivity"));
+    const snapshot=await jdrStartupRead(startupReads,"rentalActivity");
 
     historyItems=snapshot.docs.map(d=>({
       id:d.id,
@@ -569,8 +569,8 @@ function slotHTML(game,slot){
   `;
 }
 
-async function loadAdminGames(){
-  const snapshot=await getDocs(collection(db,"games"));
+async function loadAdminGames(startupReads=null){
+  const snapshot=await jdrStartupRead(startupReads,"games");
 
   gameCache.clear();
   $("gameGrid").innerHTML="";
@@ -1546,11 +1546,9 @@ $("saveNewGame").addEventListener("click",async()=>{
       throw Error("Invalid game title.");
     }
 
-    const existing=await getDocs(
-      collection(db,"games")
-    );
+    const existing=await getDocFromServer(doc(db,"games",gameId));
 
-    if(existing.docs.some(d=>d.id===gameId)){
+    if(existing.exists()){
       throw Error(
         "A game with this title already exists."
       );
@@ -1630,15 +1628,13 @@ $("deleteGame").addEventListener("click",async()=>{
 
 /* WAITING LIST */
 
-async function loadWaitingList(){
+async function loadWaitingList(startupReads=null){
   const container=$("waitingListContainer");
 
   container.textContent="Loading reservations...";
 
   try{
-    const snapshot=await getDocs(
-      collection(db,"waitingList")
-    );
+    const snapshot=await jdrStartupRead(startupReads,"waitingList");
 
     // Read-only waiting-list display. Never scan each record with getDoc on opening.
     const reservations=snapshot.docs.map(d=>({
@@ -1900,13 +1896,13 @@ $("logoutButton").addEventListener("click",async()=>{
 
 
 /* PHASE 3 — read-only business insights, no additional Firestore writes */
-async function loadBusinessOverview(){
+async function loadBusinessOverview(startupReads=null){
   const alertBox=$("bizAlerts"), popularBox=$("bizPopular");
   try{
     const [waitSnap,gameSnap,activitySnap]=await Promise.all([
-      getDocs(collection(db,"waitingList")),
-      getDocs(collection(db,"games")),
-      getDocs(collection(db,"rentalActivity"))
+      jdrStartupRead(startupReads,"waitingList"),
+      jdrStartupRead(startupReads,"games"),
+      jdrStartupRead(startupReads,"rentalActivity")
     ]);
     const games=gameSnap.docs.map(d=>({id:d.id,...d.data()}));
     const waiting=waitSnap.docs.map(d=>({id:d.id,...d.data()}));
@@ -2098,14 +2094,14 @@ async function setCustomerVerification(request,record,decision){
   await batch.commit();
   await refreshCustomerSafetyAlerts();
 }
-async function refreshCustomerSafetyAlerts(){
+async function refreshCustomerSafetyAlerts(startupReads=null){
   if(safetyAlertLoading||auth.currentUser?.uid!==ADMIN_UID)return;
   safetyAlertLoading=true;
   const target=$("customerSafetyAlerts");
   try{
     const [safetySnap,waitingSnap,verificationSnap,historySnap]=await Promise.all([
-      getDocs(collection(db,"customerSafety")),
-      getDocs(collection(db,"waitingList")),
+      jdrStartupRead(startupReads,"customerSafety"),
+      jdrStartupRead(startupReads,"waitingList"),
       getDocs(collection(db,"customerVerifications")),
       getDocs(collection(db,"customerVerificationHistory"))
     ]);
@@ -2313,9 +2309,9 @@ function renderBlacklist(){
    actions.append(edit,upload,del);row.append(actions);list.append(row);
  }
 }
-async function loadBlacklist(){
+async function loadBlacklist(startupReads=null){
  try{
-   const snap=await getDocs(collection(db,"customerSafety"));
+   const snap=await jdrStartupRead(startupReads,"customerSafety");
    blacklistCache=snap.docs.map(d=>({id:d.id,...d.data()}))
      .sort((a,b)=>(b.updatedAt?.seconds||0)-(a.updatedAt?.seconds||0));
    renderBlacklist();
@@ -3028,12 +3024,18 @@ $("v4TxnDate").value=todayISO();
 
 
 /* WEBSITE VISITOR ANALYTICS — ADMIN READ ONLY; V6.9 bounded, on demand */
-async function jdrLoadVisitorAnalytics(){
+let jdrAnalyticsInFlight=null;
+function jdrLoadVisitorAnalytics(){
+ if(jdrAnalyticsInFlight)return jdrAnalyticsInFlight;
+ jdrAnalyticsInFlight=jdrLoadVisitorAnalyticsCore().finally(()=>{jdrAnalyticsInFlight=null;});
+ return jdrAnalyticsInFlight;
+}
+async function jdrLoadVisitorAnalyticsCore(){
  const status=document.getElementById("jdrVisitorStatus");
  if(auth.currentUser?.uid!==ADMIN_UID){status.textContent="Admin sign-in required.";return;}
  status.textContent="Loading visitor statistics…";
  try{
-  const snapshot=await getDocs(query(collection(db,"websiteVisits"),limit(500)));
+  const snapshot=await getDocs(query(collection(db,"websiteVisits"),orderBy("createdAt","desc"),limit(500)));
   const phFmt=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"});
   const phKey=date=>phFmt.format(date);
   const phToday=phKey(new Date());
@@ -3076,8 +3078,8 @@ async function jdrLoadVisitorAnalytics(){
   const top=document.getElementById("jdrTopViewed");
   const setText=(id,value)=>{document.getElementById(id).textContent=value;};
   const results=await Promise.allSettled([
-    getDocs(query(collection(db,"visitorPresence"),limit(500))),
-    getDocs(query(collection(db,"gameDetailViews"),limit(500))),
+    getDocs(query(collection(db,"visitorPresence"),where("lastSeen",">=",new Date(Date.now()-120000)))),
+    getDocs(query(collection(db,"gameDetailViews"),orderBy("createdAt","desc"),limit(500))),
     getDocs(collection(db,"games"))
   ]);
   const presenceResult=results[0],viewsResult=results[1],gamesResult=results[2];
@@ -3117,7 +3119,7 @@ async function jdrLoadVisitorAnalytics(){
     top.textContent="Cannot load game detail views.";
     warnings.push("game views: "+(viewsResult.reason?.code||"read error"));
   }
-  status.textContent=(snapshot.size>=500?"⚠️ Low-read mode: showing a sample of up to 500 visit records, not lifetime totals. ":"Low-read mode active. ")+(warnings.length?"Some analytics could not load ("+warnings.join("; ")+").":"Analytics loaded. Dates use Philippine time.");
+  status.textContent=(snapshot.size>=500?"⚠️ Low-read mode: showing up to 500 recent records per analytics collection, not lifetime totals. ":"Low-read mode active: analytics use up to 500 recent records per collection; not guaranteed lifetime totals. ")+(warnings.length?"Some analytics could not load ("+warnings.join("; ")+").":"Analytics loaded. Dates use Philippine time.");
   await jdrLoadV6Analytics();
  }catch(error){
   console.error("Visitor analytics:",error);
@@ -3132,7 +3134,7 @@ async function jdrLoadV6Analytics(){
  const put=(id,v)=>{const el=document.getElementById(id);if(el)el.textContent=v};
  const ids=['jdrMobileSessions','jdrDesktopSessions','jdrRentClicks','jdrWaitingClicks','jdrClicksToday','jdrClicksMonth'];
  try{
-  const snap=await getDocs(query(collection(db,'visitorAnalyticsEvents'),limit(500)));
+  const snap=await getDocs(query(collection(db,'visitorAnalyticsEvents'),orderBy("createdAt","desc"),limit(500)));
   const phKey=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
   const today=phKey(new Date()),month=today.slice(0,7);
   const mobile=new Set(),desktop=new Set(),counts=new Map();let rent=0,waiting=0,day=0,monthly=0;
@@ -3157,6 +3159,12 @@ window.addEventListener('jdr:load-analytics',()=>{
 
 /* FIREBASE AUTHENTICATION */
 
+// Smart Low-Read Admin: share snapshots only within a single startup cycle.
+function jdrStartupRead(scope,name){
+ if(!(scope instanceof Map))return getDocs(collection(db,name));
+ if(!scope.has(name))scope.set(name,getDocs(collection(db,name)));
+ return scope.get(name);
+}
 const ADMIN_UID="4APTlwgwMTNSsdpp76jWwDiEZxp1";
 onAuthStateChanged(auth,user=>{
   if(!user){
@@ -3169,20 +3177,21 @@ onAuthStateChanged(auth,user=>{
     return;
   }
 
+  const startupReads=new Map();
   jdrStartWaitingNotifications();
   // Low-read V6.9: visitor analytics only loads when Analytics tab is opened.
   // jdrLoadVisitorAnalytics();
   jdrStartUnliAdmin();
   loadAdminReviews();
-  psnLoad().then(()=>loadAdminGames().then(()=>{v4RenderCalendar();renderPsnExpiryAlerts();return psnSyncFromGames();})).catch(console.error);
-  loadBlacklist();
-  refreshCustomerSafetyAlerts();
+  psnLoad().then(()=>loadAdminGames(startupReads).then(()=>{v4RenderCalendar();renderPsnExpiryAlerts();return psnSyncFromGames();})).catch(console.error);
+  loadBlacklist(startupReads);
+  refreshCustomerSafetyAlerts(startupReads);
   v4LoadFinance().catch(console.error);
   v4RenderCalendar();
-  loadActivityHistory();
-  loadBusinessOverview();
+  loadActivityHistory(startupReads);
+  loadBusinessOverview(startupReads);
   // Sync existing reservations once when admin opens dashboard.
-  loadWaitingList().catch(error=>console.error("Counter sync:",error));
+  loadWaitingList(startupReads).catch(error=>console.error("Counter sync:",error));
 
   // V6.9: game list already loads in the psnLoad() chain above; no duplicate startup scan.
 });
