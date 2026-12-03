@@ -2441,6 +2441,11 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
  .topbar .jdr-rentplay-brand { padding-left:6px; }
 }
 </style>
+<style>
+/* Clean Game Library: ranking inside existing cards */
+#gameGrid .jdr-card-rank{align-self:flex-start;max-width:100%;margin:0 0 7px;padding:4px 7px;border:1px solid #bd8544;border-radius:7px;background:#392711;color:#ffda91;font-size:10px;font-weight:900;line-height:1.35;overflow-wrap:anywhere;}
+@media(max-width:600px){#gameGrid .jdr-card-rank{font-size:9px;padding:4px 5px;}}
+</style>
 </head>
 
 <body>
@@ -6012,21 +6017,23 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   'use strict';
   const grid=document.getElementById('gameGrid');
   if(!grid)return;
-  const section=document.getElementById('games')||grid.closest('section');
-  const zone=document.createElement('div');zone.className='jdr-trend-zone';zone.innerHTML='<h3 class="jdr-trend-title">🔥 Trending Games <span style="font-size:11px;color:#83c6ff">TOP 3</span></h3><p class="jdr-trend-sub">Most requested based on current waiting-list counts.</p><div class="jdr-trend-list" id="jdrTrendList"></div>';
-  const before=section?.querySelector('#featuredGames')||grid;
-  before.parentNode.insertBefore(zone,before);
   const dock=document.createElement('nav');dock.className='jdr-dock';dock.setAttribute('aria-label','Mobile quick navigation');dock.innerHTML='<a href="#home"><span>⌂</span>Home</a><a href="#games"><span>🎮</span>Games</a><a href="#games" id="jdrDockFavorites"><span>♥</span>Favorites</a><a href="#how"><span>ⓘ</span>How to Rent</a>';
   document.body.appendChild(dock);
   document.getElementById('jdrDockFavorites').addEventListener('click',()=>{const b=document.querySelector('[data-availability="favorites"]');if(b){b.click();}});
   function availableGames(){try{return typeof games!=='undefined'&&Array.isArray(games)?games:[]}catch(e){return []}}
   function drawTrending(){
-    const host=document.getElementById('jdrTrendList');if(!host)return;
     const counts=window.waitingListCounts||{};
     const ranked=availableGames().map(g=>({g,n:(Number(counts[g.name]?.trophy)||0)+(Number(counts[g.name]?.nonTrophy)||0)})).filter(x=>x.n>0).sort((a,b)=>b.n-a.n).slice(0,3);
-    host.replaceChildren();
-    if(!ranked.length){const p=document.createElement('p');p.className='jdr-trend-empty';p.textContent='Trending rankings will appear when customers join a waiting list.';host.appendChild(p);return;}
-    ranked.forEach(({g,n},i)=>{const btn=document.createElement('button');btn.type='button';btn.className='jdr-trend-item';const pic=document.createElement('img');pic.src=g.image||'';pic.alt='';pic.loading='lazy';const info=document.createElement('div');const rank=document.createElement('span');rank.className='jdr-trend-rank';rank.textContent='#'+(i+1)+' MOST REQUESTED';const name=document.createElement('strong');name.textContent=g.name;const count=document.createElement('small');count.textContent=n+' waiting request'+(n===1?'':'s');info.append(rank,name,count);btn.append(pic,info);btn.addEventListener('click',()=>{const target=[...grid.querySelectorAll('.game-card')].find(c=>c.querySelector('h3')?.textContent===g.name);if(target){target.querySelector('.jdr-cover-open')?.click();}else if(typeof openRentalModal==='function'){openRentalModal(g)}});host.appendChild(btn)});
+    const ranks=new Map(ranked.map(({g},i)=>[g.name,i+1]));
+    for(const card of grid.querySelectorAll('.game-card')){
+      const rank=ranks.get(card.querySelector('h3')?.textContent);
+      let badge=card.querySelector('.jdr-card-rank');
+      if(!rank){badge?.remove();continue;}
+      const info=card.querySelector('.game-info');if(!info)continue;
+      if(!badge){badge=document.createElement('div');badge.className='jdr-card-rank';info.prepend(badge);}
+      const label='🔥 #'+rank+' MOST REQUESTED';
+      if(badge.textContent!==label)badge.textContent=label;
+    }
   }
   function readDate(s){if(!s)return null;const d=new Date(s);return Number.isFinite(d.getTime())?d:null}
   function countdownText(d){const now=Date.now(),end=new Date(d);end.setHours(0,0,0,0);const diff=end.getTime()-now;if(diff<=0)return '⏳ Expected return date reached — awaiting admin confirmation';const days=Math.floor(diff/86400000),hrs=Math.floor(diff%86400000/3600000),mins=Math.floor(diff%3600000/60000);return '⏳ Estimated return in '+(days?days+'d ':'')+hrs+'h '+mins+'m';}
