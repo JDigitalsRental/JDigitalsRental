@@ -3030,7 +3030,7 @@ function jdrLoadVisitorAnalytics(){
  jdrAnalyticsInFlight=jdrLoadVisitorAnalyticsCore().finally(()=>{jdrAnalyticsInFlight=null;});
  return jdrAnalyticsInFlight;
 }
-/* V9.0.5 Smart Analytics: local filters, no additional Firestore reads. */
+/* V9.0.6 Smart Analytics: local filters, no additional Firestore reads. */
 const jdrRankData={views:null,interest:null,names:new Map(),period:'recent'};
 function jdrRankRender(){
  const fmt=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'});
@@ -3038,14 +3038,14 @@ function jdrRankRender(){
  for(const [kind,id,unit] of [['interest','jdrTopInterest','click'],['views','jdrTopViewed','view']]){
   const el=document.getElementById(id),data=jdrRankData[kind];if(!el)continue;
   el.replaceChildren();
-  const controls=document.createElement('div');controls.style.cssText='display:flex;flex-wrap:wrap;gap:6px;margin:8px 0';
+  const controls=document.createElement('div');controls.style.cssText='display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:6px;margin:8px 0';
   for(const [value,label] of [['today','Today'],['week','Last 7 Days'],['month','This Month'],['recent','Recent Records']]){
-   const b=document.createElement('button');b.type='button';b.className='manage';b.textContent=label;b.setAttribute('aria-pressed',String(value===jdrRankData.period));if(value===jdrRankData.period)b.style.background='#175ac2';b.onclick=()=>{jdrRankData.period=value;jdrRankRender()};controls.append(b);
+   const b=document.createElement('button');b.type='button';b.className='manage';b.textContent=label;b.setAttribute('aria-pressed',String(value===jdrRankData.period));b.style.cssText='width:100%!important;min-width:0!important;margin:0!important;padding:9px 5px!important;font-size:12px!important;line-height:1.3!important;border:1px solid #365a84!important;background:'+(value===jdrRankData.period?'#175ac2':'#142b48')+'!important;color:#fff!important';b.onclick=()=>{jdrRankData.period=value;jdrRankRender()};controls.append(b);
   }el.append(controls);
   const note=document.createElement('small');note.style.cssText='display:block;margin:8px 0;color:#a8bddc';note.textContent='PH time · Up to 500 recent source records; filtered counts may be incomplete.';el.append(note);
   if(!data){el.append(document.createTextNode('Analytics unavailable or loading.'));continue;}
-  const counts=new Map();for(const r of data){if(!r.gameId)continue;const d=r.createdAt?.toDate?.();const key=d?fmt.format(d):'';const p=jdrRankData.period;if(p!=='recent'&&(!key||key>today||(p==='today'&&key!==today)||(p==='week'&&key<week)||(p==='month'&&key.slice(0,7)!==today.slice(0,7))))continue;counts.set(r.gameId,(counts.get(r.gameId)||0)+1);}
-  const rank=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5);if(!rank.length)el.append(document.createTextNode('No matching records in loaded data.'));
+  const counts=new Map();let unidentified=0;for(const r of data){const d=r.createdAt?.toDate?.();const key=d?fmt.format(d):'';const p=jdrRankData.period;if(p!=='recent'&&(!key||key>today||(p==='today'&&key!==today)||(p==='week'&&key<week)||(p==='month'&&key.slice(0,7)!==today.slice(0,7))))continue;if(!r.gameId){unidentified++;continue;}counts.set(r.gameId,(counts.get(r.gameId)||0)+1);}
+  const rank=[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,5);if(!rank.length)el.append(document.createTextNode('No game-specific records in this period.'));if(unidentified){const missing=document.createElement('small');missing.style.cssText='display:block;margin:8px 0;color:#a8bddc';missing.textContent=unidentified+' '+unit+'(s) without a game ID — included in overall totals, not in game rankings.';el.append(missing);}
   rank.forEach(([id,n],i)=>{const row=document.createElement('div');row.className='business-row';const title=document.createElement('strong');title.textContent=(i+1)+'. '+(jdrRankData.names.get(id)||id.replace(/-/g,' ').replace(/\b\w/g,c=>c.toUpperCase()));const count=document.createElement('small');count.textContent=n.toLocaleString()+' '+unit+'(s)';const track=document.createElement('div');track.style.cssText='height:7px;background:#243956;border-radius:8px;margin-top:8px;overflow:hidden';const bar=document.createElement('div');bar.style.cssText='height:100%;background:#168cff;border-radius:8px;width:'+(100*n/rank[0][1])+'%';track.append(bar);row.append(title,count,track);el.append(row);});
  }
 }
