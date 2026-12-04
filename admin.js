@@ -2504,15 +2504,15 @@ function psnRender(){
 async function psnLog(action,r,details=""){
  await setDoc(doc(collection(db,"psnRentalHistory")),{action,accountId:r.accountId,gameId:r.gameId,gameName:psnGameTitle(r.gameId),slot:r.slot,renterName:r.renterName,email:psnAccounts.find(a=>a.id===r.accountId)?.email||"",details,createdAt:serverTimestamp()});
 }
-async function psnLoad(){
+async function psnLoad(includeHistory=true){
  if(auth.currentUser?.uid!==ADMIN_UID)return;
  jdrFinderLoading++;jdrFinderRender();
  try{
-  const [a,r,h]=await Promise.all([getDocs(collection(db,"psnAccounts")),getDocs(collection(db,"psnRentals")),getDocs(collection(db,"psnRentalHistory"))]);
+  const [a,r,h]=await Promise.all([getDocs(collection(db,"psnAccounts")),getDocs(collection(db,"psnRentals")),includeHistory===false?Promise.resolve(null):getDocs(collection(db,"psnRentalHistory"))]);
   psnAccounts=a.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.email.localeCompare(b.email));
   psnRentals=r.docs.map(d=>({id:d.id,...d.data()}));
   renderPsnExpiryAlerts();v4RenderCalendar();
-  psnHistory=h.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
+  if(h)psnHistory=h.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   psnGameChoices();psnAccountChoices();psnRender();psnLibraryRender();
   if(jdrRentalsMounted)jdrGameRentalFilter();
  jdrFinderLoadedAt=new Date();jdrFinderFailed=false;
@@ -3260,7 +3260,7 @@ document.addEventListener('DOMContentLoaded',function(){
   move(byId('jdrFinder'),'overview');
   const priority=Array.from(main.querySelectorAll('section.priority-panel')).find(el=>el.id!=='psnExpiryCenter');
   move(priority,'overview');
-  move(main.querySelector('section.business-panel'),'overview');
+  move(main.querySelector('section.business-panel:not(#jdrFinder)'),'overview');
   move(main.querySelector('section.history-panel'),'rentals');
   move(byId('psnExpiryCenter'),'calendar');
   move(byId('v4Calendar'),'calendar');
@@ -3279,7 +3279,7 @@ document.addEventListener('DOMContentLoaded',function(){
     const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',()=>selectPage(key));jump.appendChild(b);
   });
   pages.overview.insertBefore(jump,pages.overview.children[2]||null);
-  const business=pages.overview.querySelector('.business-panel');
+  const business=pages.overview.querySelector('.business-panel:not(#jdrFinder)');
   if(business){
     const details=document.createElement('details');details.className='jdr-v2-expand';
     const summary=document.createElement('summary');summary.textContent='🚀 Smart Business Reports — click to expand';
@@ -3763,4 +3763,4 @@ function jdrFinderRender(){
 }
 $('jdrFinderGame').onchange=jdrFinderRender;
 $('jdrFinderSlot').onchange=jdrFinderRender;
-$('jdrFinderRefresh').onclick=()=>psnLoad();
+$('jdrFinderRefresh').onclick=()=>psnLoad(false);
