@@ -745,6 +745,7 @@ async function loadAdminGames(startupReads=null){
     alertBox.appendChild(row);
   }
 
+  jdrFinderRender();
   // Waiting-list total is updated by the bounded notification listener.
 }
 function updateManageSlotUI(slot){
@@ -2345,6 +2346,7 @@ $("blacklistSearch").addEventListener("input",renderBlacklist);
 
 /* PRIVATE PSN ACCOUNTS + RENTERS (MANUAL + GAME SLOT AUTO-SYNC) */
 let psnAccounts=[],psnRentals=[],psnHistory=[];
+let jdrFinderLoadedAt=null; let jdrFinderLoading=0; let jdrFinderFailed=false;
 const psnSlotLabel=s=>s==="trophy"?"🏆 Trophy":"🎮 Non-Trophy";
 const psnGameTitle=id=>gameName(gameCache.get(id)||{name:"Unknown / deleted game"});
 const psnOption=(value,label)=>{const o=document.createElement("option");o.value=value;o.textContent=label;return o;};
@@ -2504,6 +2506,7 @@ async function psnLog(action,r,details=""){
 }
 async function psnLoad(){
  if(auth.currentUser?.uid!==ADMIN_UID)return;
+ jdrFinderLoading++;jdrFinderRender();
  try{
   const [a,r,h]=await Promise.all([getDocs(collection(db,"psnAccounts")),getDocs(collection(db,"psnRentals")),getDocs(collection(db,"psnRentalHistory"))]);
   psnAccounts=a.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>a.email.localeCompare(b.email));
@@ -2512,7 +2515,9 @@ async function psnLoad(){
   psnHistory=h.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));
   psnGameChoices();psnAccountChoices();psnRender();psnLibraryRender();
   if(jdrRentalsMounted)jdrGameRentalFilter();
- }catch(e){psnMsg("psnAccountMessage","❌ Unable to load PSN records: "+e.message);}
+ jdrFinderLoadedAt=new Date();jdrFinderFailed=false;
+ }catch(e){jdrFinderFailed=true;psnMsg("psnAccountMessage","❌ Unable to load PSN records: "+e.message);}
+ finally{jdrFinderLoading--;jdrFinderRender();}
 }
 $("openPsnPanel").onclick=()=>{openModal("psnManagementModal");psnLoad();};
 $("openRentalPanel").onclick=()=>{if(jdrRentalsMounted)jdrSwitchManageTab('game');openModal("rentalManagementModal");psnLoad();};
@@ -3252,6 +3257,7 @@ document.addEventListener('DOMContentLoaded',function(){
   move(main.querySelector('h2.title'),'overview');
   move(main.querySelector('p.subtitle'),'overview');
   move(main.querySelector('section.stats'),'overview');
+  move(byId('jdrFinder'),'overview');
   const priority=Array.from(main.querySelectorAll('section.priority-panel')).find(el=>el.id!=='psnExpiryCenter');
   move(priority,'overview');
   move(main.querySelector('section.business-panel'),'overview');
@@ -3719,3 +3725,42 @@ function jdr94Paint(r,id){
 }
 async function jdr94Settle(r,kind,button){if(button.disabled)return;button.disabled=true;try{if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');const reason=await jdr902Form(kind==='refunded'?'Record deposit refund':'Record deposit forfeiture',`${r.renterName} — ₱${Number(r.depositAmount).toFixed(2)}`,[{key:'reason',label:kind==='refunded'?'Actual refund reference / note':'Documented violation and agreement basis',type:'textarea'}],v=>{if(!v.reason.trim())throw Error('Reason required.');return v.reason.trim();},'Review');if(!reason)return;if(!await jdrConfirm(kind==='refunded'?'Confirm money has already been refunded? This records the refund; it does not send money.':'Confirm forfeiture under the rental agreement?'))return;
  const rr=doc(db,'psnRentals',r.id),hr=doc(collection(db,'psnRentalHistory'));await runTransaction(db,async tx=>{const snap=await tx.get(rr);if(!snap.exists())throw Error('Rental missing.');const x=snap.data();if(x.depositStatus!=='held'||x.depositAmount!==r.depositAmount||x.depositAmount<=0)throw Error('Deposit already settled or changed. Refresh.');if(kind==='refunded'&&x.status!=='returned')throw Error('Mark Returned after verifying return proof first.');tx.update(rr,{depositStatus:kind,depositSettledAt:serverTimestamp(),depositReason:reason,depositSettledBy:auth.currentUser.uid,updatedAt:serverTimestamp()});tx.set(hr,{action:'Deposit '+kind,rentalId:r.id,accountId:x.accountId,gameId:x.gameId,gameName:psnGameTitle(x.gameId),slot:x.slot,renterName:x.renterName,details:`₱${x.depositAmount.toFixed(2)} — ${reason}`,createdAt:serverTimestamp()});});await psnLoad();jdr94Paint(psnRentals.find(x=>x.id===r.id),r.id);jdrNotice('Deposit '+kind+' recorded.');}catch(e){jdrNotice(e.message);}finally{button.disabled=false;}}
+// Smart PSN Finder: memory-only filtering, no additional listeners or automatic reads.
+function jdrFinderRender(){
+ const host=$('jdrFinder'),out=$('jdrFinderResults'),select=$('jdrFinderGame');if(!host||!out||!select)return;
+ const allowed=auth.currentUser?.uid===ADMIN_UID;host.hidden=!allowed;out.replaceChildren();if(!allowed)return;
+ const previous=select.value;
+ select.replaceChildren(psnOption('','Select a game'));
+ for(const [id,g] of [...gameCache].filter(([id,g])=>g.status!=='upcoming').sort((a,b)=>gameName(a[1]).localeCompare(gameName(b[1]))))select.append(psnOption(id,gameName(g)));
+ select.value=previous; if(!select.value)select.value='';
+ $('jdrFinderRefresh').disabled=jdrFinderLoading>0;
+ const status=$('jdrFinderStatus');
+ if(jdrFinderLoading){status.textContent='Updating PSN records…';return;}
+ if(jdrFinderFailed||!jdrFinderLoadedAt){status.textContent='PSN data unavailable. Refresh when ready.';return;}
+ status.textContent='Last PSN load: '+jdrFinderLoadedAt.toLocaleString('en-PH',{timeZone:'Asia/Manila'})+' PH • Saved records, not live';
+ const id=select.value;if(!id){psnLine(out,'p','Choose a game to find available emails.');return;}
+ const filter=$('jdrFinderSlot').value;
+ const owners=psnAccounts.filter(a=>(a.gameIds||[]).includes(id)&&a.email);
+ const slots=filter==='all'?['trophy','nonTrophy']:[filter];
+ let count=0;const dates=[];
+ for(const a of owners){
+  const free=slots.filter(s=>!psnRentals.some(r=>r.accountId===a.id&&r.gameId===id&&r.slot===s&&r.status!=='returned'));
+  for(const r of psnRentals.filter(r=>r.accountId===a.id&&r.gameId===id&&slots.includes(r.slot)&&r.status==='rented'))if(r.returnDate)dates.push(r.returnDate);
+  if(!free.length)continue;count+=free.length;
+  const row=document.createElement('div');row.className='psn-entry';psnLine(row,'strong',a.email);psnLine(row,'small',free.map(psnSlotLabel).join(' • ')+' — Available in saved records');
+  const actions=document.createElement('div');actions.className='psn-actions';
+  const copy=document.createElement('button');copy.type='button';copy.textContent='Copy email';copy.onclick=async()=>{try{await navigator.clipboard.writeText(a.email);copy.textContent='Copied!';}catch(e){jdrNotice('Copy unavailable. Select the email manually.');}};actions.append(copy);
+  for(const s of free){const b=document.createElement('button');b.type='button';b.textContent='Assign '+psnSlotLabel(s);b.onclick=()=>{
+   if(auth.currentUser?.uid!==ADMIN_UID||jdrFinderLoading||jdrFinderFailed||psnRentals.some(r=>r.accountId===a.id&&r.gameId===id&&r.slot===s&&r.status!=='returned'))return;
+   if(jdrRentalsMounted)jdrSwitchManageTab('game');
+   psnClearRental();$('jdr85Member').value='';openModal('rentalManagementModal');
+   $('psnRentalAccount').value=a.id;psnRentalGameChoices();$('psnRentalGame').value=id;$('psnRentalSlot').value=s;$('psnRentalStatus').value='rented';jdrToggleNewRentalPayment();$('psnRentalForm').scrollIntoView({block:'start'});
+  };actions.append(b);}row.append(actions);out.append(row);
+ }
+ if(!count)psnLine(out,'p',owners.length?'No available matching slots.':'No linked PSN accounts.');
+ if(!count&&dates.length)psnLine(out,'small','Earliest recorded return: '+dates.sort()[0]+' — verify actual return before renting.');
+ if(count)status.textContent+=' • '+count+' matching slot(s)';
+}
+$('jdrFinderGame').onchange=jdrFinderRender;
+$('jdrFinderSlot').onchange=jdrFinderRender;
+$('jdrFinderRefresh').onclick=()=>psnLoad();
