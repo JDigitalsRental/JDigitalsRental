@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- JDigitalsRental V6.9 low-read audit: public real-time availability preserved; V6.7: PSN multi-slot public availability compatibility; retains existing rental form -->
+<!-- JDigitalsRental V10.0 Phase 2: public permanent access inquiries; JDigitalsRental V6.9 low-read audit: public real-time availability preserved; V6.7: PSN multi-slot public availability compatibility; retains existing rental form -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -3996,6 +3996,7 @@ window.saveWaitingList =
 
 onSnapshot(
   collection(db, "games"),
+  { includeMetadataChanges: true },
 
   (querySnapshot) => {
 
@@ -4079,6 +4080,7 @@ onSnapshot(
       }
     );
 
+    window.jdr10CatalogVerified = !querySnapshot.metadata.fromCache && !querySnapshot.metadata.hasPendingWrites;
     window.firestoreGames =
       firestoreGames;
 
@@ -4101,6 +4103,9 @@ onSnapshot(
 
   (error) => {
 
+    window.jdr10CatalogVerified = false;
+    window.dispatchEvent(new Event("jdr10CatalogUnavailable"));
+    render();
     console.error(
       "Firestore loading error:",
       error
@@ -4648,7 +4653,30 @@ function getRentalPrice(game, period, account) {
    AVAILABILITY
    ========================================== */
 
+// V10.0: consume only public game metadata; no access to private PSN or sale records.
+function jdr10SoldOut(game, account) {
+  const slot = normalizedAccount(account);
+  return slot === 'trophy' ? game?.permanentSoldOutTrophy === true : slot === 'nonTrophy' && game?.permanentSoldOutNonTrophy === true;
+}
+function jdr10AllSold(game) { return jdr10SoldOut(game,'trophy') && jdr10SoldOut(game,'nonTrophy'); }
+function jdr10Latest(game) {
+  if (!game) return null;
+  if (!Array.isArray(window.firestoreGames)) return game;
+  return window.firestoreGames.find(g => game.id ? g.id === game.id : g.name === game.name) || null;
+}
+function jdr10Offers(game) {
+  const c = game?.permanentSale;
+  if (window.jdr10CatalogVerified !== true || navigator.onLine === false || !game?.id || game.status === 'upcoming' || c?.enabled !== true) return [];
+  return ['trophy','nonTrophy'].flatMap(slot => {
+    const price = c[slot+'Price'];
+    if (c[slot+'Enabled'] !== true || typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return [];
+    return [{slot,price,soldOut:jdr10SoldOut(game,slot),available:!slotIsRented(game,slot)}];
+  });
+}
+function jdr10Badge(game) { return jdr10Offers(game).length ? '<div class="jdr10-badge">♛ Permanent Access</div>' : ''; }
+
 function slotIsRented(game, account) {
+  if (jdr10SoldOut(game, account)) return true;
   if (!game) return false;
 
   const type = normalizedAccount(account);
@@ -4709,6 +4737,7 @@ function slotIsRented(game, account) {
 }
 
 function slotIsDueForReturn(game, account) {
+  if (jdr10SoldOut(game, account)) return false;
   if (!slotIsRented(game, account)) return false;
 
   const type = normalizedAccount(account);
@@ -4740,6 +4769,7 @@ function slotIsDueForReturn(game, account) {
   return date <= today;
 }
 function availabilityHTML(game, account) {
+  if (jdr10SoldOut(game, account)) return `<div class="availability jdr10-sold"><strong>♛ SOLD OUT</strong><div>${normalizedAccount(account)==='trophy'?'🏆 Trophy':'🎮 Non-Trophy'}: All slots permanently sold</div></div>`;
   const rented = slotIsRented(game, account);
   const due = rented && slotIsDueForReturn(game, account);
   const trophy = normalizedAccount(account) === "trophy";
@@ -4884,10 +4914,11 @@ function render() {
           ${escapeHTML(game.meta || "PS5 • Digital rental")}
         </div>
 
+        ${jdr10Badge(game)}
         ${availabilityHTML(game, "trophy")}
         ${availabilityHTML(game, "nonTrophy")}
 
-        <div class="jdr-compact-count">🏆 ${Number(counts.trophy) || 0} waiting <span>·</span> 🎮 ${Number(counts.nonTrophy) || 0} waiting</div>
+        <div class="jdr-compact-count">🏆 ${jdr10SoldOut(game,"trophy") ? "Sold out" : (Number(counts.trophy)||0)+" waiting"} <span>·</span> 🎮 ${jdr10SoldOut(game,"nonTrophy") ? "Sold out" : (Number(counts.nonTrophy)||0)+" waiting"}</div>
         <div class="game-bottom">
           <div class="jdr-compact-price"><small>STARTING AT</small><strong>${money(Math.min(...[p.weeklyTrophy,p.weeklyNonTrophy].filter(v => Number.isFinite(v) && v >= 0)))}</strong><span>/ week</span></div>
           <div class="jdr-compact-hint">Full prices, return dates &amp; rental plans in <b>View Details</b></div>
@@ -4978,9 +5009,13 @@ function updateRentalPrice() {
       : money(price);
 }
 
+let jdr10RentalSubmitting = false;
 function updateRentalButton() {
   if (!continueRental || !selectedGame) return;
 
+  const unavailable = selectedAccount ? jdr10SoldOut(selectedGame,selectedAccount) : jdr10AllSold(selectedGame);
+  if (unavailable) { continueRental.disabled=true; continueRental.textContent="Sold Out — Choose Another Slot"; return; }
+  continueRental.disabled=jdr10RentalSubmitting;
   const rented = selectedAccount
     ? slotIsRented(selectedGame, selectedAccount)
     : (
@@ -4996,6 +5031,8 @@ function updateRentalButton() {
 function openRentalModal(game) {
   if (!rentalModal) return;
 
+  game = jdr10Latest(game);
+  if (!game || jdr10AllSold(game)) { alert("No rental slots available for this game."); return; }
   selectedGame = game;
   selectedPeriod = "";
   selectedAccount = "";
@@ -5064,7 +5101,10 @@ function showFacebookReminder(message) {
 }
 
 continueRental?.addEventListener("click", async () => {
-  if (!selectedGame) return;
+  if (!selectedGame || jdr10RentalSubmitting) return;
+  const latest = jdr10Latest(selectedGame);
+  if (!latest || jdr10SoldOut(latest,selectedAccount)) { alert("This slot is no longer available. Please choose another slot."); return; }
+  selectedGame = latest;
 
   const customerName =
     $("rentalCustomerName")?.value.trim() || "";
@@ -5108,6 +5148,7 @@ continueRental?.addEventListener("click", async () => {
       return;
     }
 
+    jdr10RentalSubmitting = true;
     continueRental.disabled = true;
 
     let saved = false;
@@ -5125,7 +5166,8 @@ continueRental?.addEventListener("click", async () => {
     } catch (error) {
       console.error(error);
     } finally {
-      continueRental.disabled = false;
+      jdr10RentalSubmitting = false;
+      updateRentalButton();
     }
 
     if (!saved) {
@@ -5544,6 +5586,11 @@ function startUpcomingAutoSlide() {
 function loadFirestoreGames() {
   if (Array.isArray(window.firestoreGames)) {
     games = window.firestoreGames;
+    if (selectedGame && rentalModal?.classList.contains('active')) {
+      const latest = jdr10Latest(selectedGame);
+      if (!latest) rentalModal.classList.remove('active');
+      else { selectedGame=latest; updateRentalPrice(); updateRentalButton(); }
+    }
     render();
   }
 }
@@ -5552,6 +5599,8 @@ window.addEventListener(
   "firestoreGamesLoaded",
   loadFirestoreGames
 );
+window.addEventListener("offline",render);
+window.addEventListener("online",render);
 
 window.addEventListener(
   "upcomingGamesLoaded",
@@ -5802,7 +5851,20 @@ window.showFacebookReminder = function(message) {
   </section>
 </div>
 
-<script src="details.js?v=3"></script>
+<style id="jdr10-permanent-css">
+.jdr10-badge{align-self:flex-start;max-width:100%;font-size:11px;font-weight:800;color:#ffe1a0;background:#34280f;border:1px solid #ad863c;border-radius:999px;padding:5px 9px;margin:0 0 8px;line-height:1.3}
+.availability.jdr10-sold{background:#302714;color:#f9dda0;border:1px solid #ad863c}.availability.jdr10-sold strong{color:#ffdf8a}
+#jdr10Access[hidden],#jdr10Access [hidden]{display:none!important}
+#jdr10Access{margin:18px 0;padding:16px;border:1px solid #a77d32;border-radius:16px;background:linear-gradient(145deg,#332815,#171923 70%);color:#f6e8c8;box-shadow:0 8px 24px #0004;overflow-wrap:anywhere}
+#jdr10Access h3{font-size:18px;margin:6px 0;color:#ffdf91}#jdr10Access .jdr10-kicker{font-size:10px;letter-spacing:1.5px;font-weight:900;color:#edc87d}
+#jdr10Access p{font-size:12px;line-height:1.6;margin:9px 0;color:#e5d9be}#jdr10Access .jdr10-offers{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+#jdr10Access .jdr10-offer{padding:11px;background:#101724;border:1px solid #82683c;border-radius:11px;display:grid;gap:5px;min-width:0}#jdr10Access .jdr10-offer strong{font-size:13px}#jdr10Access .jdr10-offer b{color:#ffdf91;font-size:21px}#jdr10Access .jdr10-offer small{font-size:11px;color:#c8bfae}
+#jdr10Access button,#jdr10Access .jdr10-facebook{width:100%;border:1px solid #d9b562;border-radius:10px;background:linear-gradient(130deg,#f1d189,#b7893d);color:#171207;padding:12px;font:inherit;font-weight:800;font-size:13px;text-align:center;display:block;cursor:pointer;margin-top:8px}
+#jdr10Access button:disabled{opacity:.55;cursor:not-allowed}#jdr10Access .jdr10-facebook{background:#17365c;color:#edf6ff;border-color:#497eb7}
+#jdr10Access label{display:block;font-size:12px;font-weight:700;margin-top:10px}#jdr10Access input,#jdr10Access select,#jdr10Access textarea{width:100%;min-width:0;background:#091322;color:#f1f6ff;border:1px solid #82683c;border-radius:9px;padding:10px;font:inherit;font-size:14px}#jdr10Access textarea{min-height:145px;resize:vertical}#jdr10Access .jdr10-note{border-top:1px solid #82683c;padding-top:9px}#jdr10Access .jdr10-status{color:#ffdf91;font-size:12px;min-height:1em}
+@media(max-width:370px){#jdr10Access .jdr10-offers{grid-template-columns:1fr}}
+</style>
+<script src="details.js?v=10.0.2"></script>
 <!-- PHASE 5: Register service worker on the public customer website only -->
 <script>
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
@@ -5913,6 +5975,7 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
   // window.upcomingGames, and regular library titles in window.firestoreGames.
   // Do not filter by slot availability: rented titles are featured too.
   const isRented=g=>{
+    if(typeof slotIsRented==='function')return slotIsRented(g,'trophy')&&slotIsRented(g,'nonTrophy');
     const status=String(g.status||'').trim().toLowerCase();
     const rentedSlot=v=>{
       const x=String(v??'').trim().toLowerCase();
@@ -5975,9 +6038,9 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
       title.textContent=game.name||'PS5 Game';
       const prefix=usingFallback?'From our Game Library':'Recent release';
       const rented=isRented(game);
-      subtitle.textContent=prefix+(rented?' • Currently Rented':' • Available Now');
+      subtitle.textContent=prefix+(jdr10AllSold(game)?' • Sold Out':rented?' • Currently Rented':' • Available Now');
       if(availability){
-        availability.textContent=rented?'🔴 CURRENTLY RENTED':'🟢 AVAILABLE TO RENT';
+        availability.textContent=jdr10AllSold(game)?'♛ SOLD OUT':rented?'🔴 CURRENTLY RENTED':'🟢 AVAILABLE TO RENT';
         availability.style.color=rented?'#ff8585':'#80ffb7';
       }
     }
@@ -6390,7 +6453,7 @@ body{background-color:#020916!important;background-image:linear-gradient(180deg,
  function released(g){const v=g.releaseDate??g.release_date??g.launchDate??g.launch_date;if(!v)return NaN;if(typeof v.toMillis==='function')return v.toMillis();if(typeof v.seconds==='number')return v.seconds*1000;if(typeof v==='number')return v<1e12?v*1000:v;const m=String(v).match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);if(m){const d=new Date(+m[1],+m[2]-1,+m[3]);return d.getFullYear()===+m[1]&&d.getMonth()===+m[2]-1&&d.getDate()===+m[3]?d.getTime():NaN;}return Date.parse(v);}
  function el(tag,cls,text){const n=document.createElement(tag);n.className=cls;if(text)n.textContent=text;return n;}
  function fill(){if(!Array.isArray(window.firestoreGames))return;const now=new Date();const end=new Date(now.getFullYear(),now.getMonth(),now.getDate(),23,59,59,999).getTime();const items=window.firestoreGames.filter(g=>g&&String(g.status||'').toLowerCase()!=='upcoming').map(g=>({g,date:released(g)})).filter(x=>Number.isFinite(x.date)&&x.date<=end).sort((a,b)=>b.date-a.date||String(a.g.name).localeCompare(String(b.g.name))).slice(0,4);track.replaceChildren();if(!items.length){track.append(el('p','jdr-v4-loading','Release dates have not been added to the library yet.'));return;}
- for(const {g,date} of items){const a=el('a','jdr-v4-feature');a.href='#games';const art=el('div','jdr-release-art');if(g.image){const img=el('img','');img.src=g.image;img.alt=g.name||'PS5 game';img.loading='lazy';art.append(img);}if(end-date<=60*86400000)art.append(el('span','jdr-release-badge','NEW RELEASE'));const info=el('div','jdr-release-info');info.append(el('strong','',g.name||'PS5 game'),el('span','jdr-release-date','Released '+new Date(date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})));let busy;try{if(typeof slotIsRented==='function')busy=slotIsRented(g,'trophy')&&slotIsRented(g,'nonTrophy');}catch(e){}if(typeof busy==='boolean')info.append(el('span','jdr-release-status'+(busy?' busy':''),busy?'● Currently Rented':'● Available Now'));info.append(el('span','jdr-release-cta','View Details ↗'));a.append(art,info);a.addEventListener('click',e=>{const find=()=>Array.from(document.querySelectorAll('#gameGrid .game-card')).find(c=>c.querySelector('h3')?.textContent.trim()===g.name);let card=find();if(!card){const search=document.querySelector('#games input[type="search"],#games input');if(search){search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));}document.querySelector('#games [data-availability="all"]')?.click();document.querySelector('#games .filter[data-filter="all"]')?.click();card=find();}const button=card?.querySelector('.rent');if(button){e.preventDefault();button.click();}});track.append(a);}
+ for(const {g,date} of items){const a=el('a','jdr-v4-feature');a.href='#games';const art=el('div','jdr-release-art');if(g.image){const img=el('img','');img.src=g.image;img.alt=g.name||'PS5 game';img.loading='lazy';art.append(img);}if(end-date<=60*86400000)art.append(el('span','jdr-release-badge','NEW RELEASE'));const info=el('div','jdr-release-info');info.append(el('strong','',g.name||'PS5 game'),el('span','jdr-release-date','Released '+new Date(date).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})));let busy;try{if(typeof slotIsRented==='function')busy=slotIsRented(g,'trophy')&&slotIsRented(g,'nonTrophy');}catch(e){}if(typeof busy==='boolean')info.append(el('span','jdr-release-status'+(busy?' busy':''),jdr10AllSold(g)?'♛ Sold Out':busy?'● Currently Rented':'● Available Now'));info.append(el('span','jdr-release-cta','View Details ↗'));a.append(art,info);a.addEventListener('click',e=>{const find=()=>Array.from(document.querySelectorAll('#gameGrid .game-card')).find(c=>c.querySelector('h3')?.textContent.trim()===g.name);let card=find();if(!card){const search=document.querySelector('#games input[type="search"],#games input');if(search){search.value='';search.dispatchEvent(new Event('input',{bubbles:true}));}document.querySelector('#games [data-availability="all"]')?.click();document.querySelector('#games .filter[data-filter="all"]')?.click();card=find();}const button=card?.querySelector('.rent');if(button){e.preventDefault();button.click();}});track.append(a);}
  }
  window.addEventListener('firestoreGamesLoaded',fill);fill();
 })();
@@ -6545,7 +6608,7 @@ function init(){
   document.getElementById('jdrBuilderPayment').textContent=payment.value;
   document.getElementById('jdrBuilderTotal').textContent=mode==='swap'?'Existing plan — verify eligibility':price.textContent.trim();
   const status=document.getElementById('continueRental')?.textContent||'';
-  document.getElementById('jdrBuilderStatus').textContent=!slot.value?'Select account':status.includes('Waiting')?'Waiting list / confirm availability':'Confirm availability with admin';
+  document.getElementById('jdrBuilderStatus').textContent=!slot.value?'Select account':status.includes('Sold Out')?'Sold out — choose another slot':status.includes('Waiting')?'Waiting list / confirm availability':'Confirm availability with admin';
   if(mode==='swap')info.textContent='Active Monthly UNLI SWAP renter? Request a game swap through Messenger. We will verify your active rental plan and swap eligibility. This does not create a new rental or waiting-list entry.';
   else info.textContent='New rental: select account, plan, and payment. If the slot is rented, the existing waiting-list process applies.';
  }
@@ -6571,6 +6634,8 @@ function init(){
   const check=modal.querySelector('.jdr-return-agree');
   if(check&&!check.checked){const error=modal.querySelector('.jdr-return-error');if(error)error.hidden=false;check.focus();return}
   const game=document.getElementById('jdrBuilderGame').textContent;
+  const latest=Array.isArray(window.firestoreGames)?window.firestoreGames.find(g=>g.name===game):null;
+  if(!latest||jdr10SoldOut(latest,slot.value)){alert('This swap slot is unavailable. Please choose another game or account type.');return;}
   const msg=`Hi JDigitalsRental! 🎮\n\nI am a MONTHLY UNLI SWAP RENTER requesting a game swap. Please check my active rental and swap eligibility.\n\nName: ${customer}\nRequested Game: ${game}\nRequested Account: ${slot.selectedOptions[0].textContent}\nPayment Method (if needed): ${payment.value}\n\nI understand swaps are subject to my active plan, maximum weekly swap rules, and available slots. Please confirm before processing. Thank you!`;
   modal.classList.remove('active');
   if(typeof window.showFacebookReminder==='function')window.showFacebookReminder(msg);
@@ -6736,7 +6801,7 @@ body{background-color:#030814}
     try{rented=typeof slotIsRented==='function'?slotIsRented(match,key):false}catch(e){}
     const span=document.createElement('span');span.className=rented?'busy':'ok';
     const date=key==='trophy'?match.trophyDate:match.nonTrophyDate;
-    span.textContent=caption+': '+(rented?'Currently Rented'+(date?' · '+date:''):'Available Now');
+    span.textContent=caption+': '+(jdr10SoldOut(match,key)?'Sold Out':rented?'Currently Rented'+(date?' · '+date:''):'Available Now');
     statuses.append(span);
    }
   }
