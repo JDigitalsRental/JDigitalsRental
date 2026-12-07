@@ -189,6 +189,68 @@
     }
   }
 
+  // V10.0: render only public enabled offers. All access and payment remain admin-confirmed.
+  const access = document.createElement('section');
+  access.id = 'jdr10Access'; access.hidden = true;
+  $('jdrDetailsPrices').insertAdjacentElement('afterend',access);
+  let offerKey = '';
+  function liveGame() {
+    if (!currentGame) return null;
+    if (typeof jdr10Latest !== 'function') return currentGame;
+    if (currentGame.status === 'upcoming') return currentGame;
+    return jdr10Latest(currentGame);
+  }
+  function refreshAccess(reset=false) {
+    const game = liveGame();
+    const offers = typeof jdr10Offers === 'function' ? jdr10Offers(game) : [];
+    const key = JSON.stringify([game?.id,offers]);
+    if (!reset && offerKey === key) return;
+    offerKey = key;
+    access.replaceChildren(); access.hidden = !offers.length;
+    if (!offers.length) return;
+    const node = (tag,text,cls) => { const el=document.createElement(tag); if(text!==undefined)el.textContent=text; if(cls)el.className=cls; return el; };
+    access.append(node('div','ONE-TIME PAYMENT','jdr10-kicker'),node('h3','♛ Permanent Access'),node('p','An alternative to regular rental plans, with no scheduled rental expiry. Access is subject to platform rules and admin confirmation; no game ownership or guaranteed lifetime access.'));
+    const grid=node('div',undefined,'jdr10-offers');
+    for (const offer of offers) {
+      const tile=node('div',undefined,'jdr10-offer');
+      tile.append(node('strong',offer.slot==='trophy'?'🏆 Trophy':'🎮 Non-Trophy'),node('b',peso(offer.price)),node('small',offer.soldOut?'Sold Out':offer.available?'Check availability with admin':'Currently unavailable'));
+      grid.append(tile);
+    }
+    access.append(grid);
+    const eligible=offers.filter(o=>o.available&&!o.soldOut);
+    const toggle=node('button',eligible.length?'Inquire About Permanent Access ↗':'No slots currently available');toggle.type='button';toggle.disabled=!eligible.length;access.append(toggle);
+    const form=node('form');form.hidden=true;
+    form.innerHTML='<label for="jdr10BuyerName">Your name</label><input id="jdr10BuyerName" autocomplete="name" maxlength="100" required placeholder="First and last name"><label for="jdr10BuyerSlot">Account type</label><select id="jdr10BuyerSlot" required><option value="">Choose a slot</option></select><button type="submit">Prepare Inquiry</button>';
+    const select=form.querySelector('select');
+    for(const o of eligible){const opt=node('option',(o.slot==='trophy'?'Trophy':'Non-Trophy')+' — '+peso(o.price));opt.value=o.slot;select.append(opt);}
+    const result=node('div');result.hidden=true;
+    const label=node('label','Copy this message and send it to our official Facebook Page.');label.htmlFor='jdr10InquiryText';
+    const message=node('textarea');message.id='jdr10InquiryText';message.readOnly=true;
+    const copy=node('button','Copy Inquiry');copy.type='button';
+    const fb=node('a','Open Facebook Page ↗','jdr10-facebook');fb.href='https://www.facebook.com/share/1DajrF4mTy/';fb.target='_blank';fb.rel='noopener noreferrer';
+    const status=node('p','','jdr10-status');status.setAttribute('role','status');
+    result.append(label,message,copy,fb,status);form.append(result);access.append(form,node('p','Inquiry only — not a reservation or payment. Do not pay until JDigitalsRental confirms the exact slot, final price and access terms.','jdr10-note'));
+    toggle.onclick=()=>{form.hidden=!form.hidden;toggle.setAttribute('aria-expanded',String(!form.hidden));if(!form.hidden)form.querySelector('input').focus();};toggle.setAttribute('aria-expanded','false');
+    form.addEventListener('input',()=>{result.hidden=true;message.value='';status.textContent='';});
+    const currentOffer=()=>{const fresh=liveGame();return typeof jdr10Offers==='function'?jdr10Offers(fresh).find(o=>o.slot===select.value&&o.available&&!o.soldOut):null;};
+    let preparedPrice;
+    const stillValid=()=>{const fresh=currentOffer();return !!fresh&&fresh.price===preparedPrice&&message.value!=='';};
+    form.onsubmit=e=>{e.preventDefault();const fresh=currentOffer(),name=form.querySelector('input').value.trim();if(!name||!fresh){refreshAccess(true);return;}preparedPrice=fresh.price;message.value=`Hi JDigitalsRental! 👑\n\nI would like to inquire about Permanent Access.\n\nName: ${name}\nGame: ${liveGame().name}\nAccount Type: ${fresh.slot==='trophy'?'Trophy':'Non-Trophy'}\nListed Price: ${peso(fresh.price)} (one-time)\n\nPlease confirm the actual available slot, final price and access terms before payment. Thank you!`;result.hidden=false;status.textContent='Inquiry prepared. Nothing has been reserved or sent.';};
+    copy.onclick=async()=>{if(!stillValid()){refreshAccess(true);return;}try{await navigator.clipboard.writeText(message.value);status.textContent='Copied! Open Facebook and paste into Messenger.';}catch{message.focus();message.select();status.textContent='Select and copy the message manually.';}};
+    fb.onclick=e=>{if(!stillValid()){e.preventDefault();refreshAccess(true);}};
+  }
+  function refreshAvailability() {
+    if(!overlay.classList.contains('open'))return;
+    const game=liveGame(),rent=$('jdrDetailsRent');
+    if(!game){rent.disabled=true;rent.textContent='Game unavailable';refreshAccess();return;}
+    if(typeof availabilityHTML==='function')$('jdrDetailsAvailability').innerHTML=availabilityHTML(game,'trophy')+availabilityHTML(game,'nonTrophy');
+    const sold=typeof jdr10AllSold==='function'&&jdr10AllSold(game);
+    rent.disabled=sold;
+    rent.textContent=sold?'Sold Out — No Rental Slots':typeof slotIsRented==='function'&&slotIsRented(game,'trophy')&&slotIsRented(game,'nonTrophy')?'Join Waiting List ↗':'Rent Now ↗';
+    refreshAccess();
+  }
+  for(const event of ['firestoreGamesLoaded','jdr10CatalogUnavailable','offline','online'])window.addEventListener(event,refreshAvailability);
+
   function open(game) {
     if (!game) return;
     stopTrailer();
@@ -213,7 +275,10 @@
       priceLine('♾️ MONTHLY UNLI SWAP', prices.monthlyTrophy, prices.monthlyNonTrophy, 'unli')
     );
     const rented = typeof slotIsRented === 'function' && slotIsRented(game,'trophy') && slotIsRented(game,'nonTrophy');
-    $('jdrDetailsRent').textContent = rented ? 'Join Waiting List ↗' : 'Rent Now ↗';
+    const sold = typeof jdr10AllSold === 'function' && jdr10AllSold(game);
+    $('jdrDetailsRent').disabled = sold;
+    $('jdrDetailsRent').textContent = sold ? 'Sold Out — No Rental Slots' : rented ? 'Join Waiting List ↗' : 'Rent Now ↗';
+    refreshAccess(true);
     const trailer = $('jdrDetailsTrailer');
     const validTrailer = !!trailerVideoId(game.trailerUrl);
     trailer.href = validTrailer ? game.trailerUrl : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(game.name + ' official game trailer');
@@ -229,6 +294,7 @@
     overlay.classList.remove('open');
     overlay.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
+    access.replaceChildren(); access.hidden=true; offerKey=''; currentGame=null;
     previousFocus?.focus?.();
   }
   $('jdrDetailsClose').addEventListener('click', close);
@@ -237,7 +303,7 @@
     if (!overlay.classList.contains('open')) return;
     if (event.key === 'Escape') close();
     if (event.key === 'Tab') {
-      const focusable = [...overlay.querySelectorAll('button,a[href]')].filter(el => el.getClientRects().length);
+      const focusable = [...overlay.querySelectorAll('button,a[href],input,select,textarea')].filter(el => !el.disabled && el.getClientRects().length);
       if (!focusable.length) return;
       const first = focusable[0], last = focusable[focusable.length-1];
       if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
@@ -277,7 +343,8 @@
   }
   $('jdrDetailsRent').addEventListener('click', () => {
     if (!currentGame) return;
-    const game = currentGame;
+    const game = liveGame();
+    if(!game || (typeof jdr10AllSold==='function'&&jdr10AllSold(game))) { refreshAvailability(); return; }
     close();
     if (typeof openRentalModal === 'function' && !(Array.isArray(window.upcomingGames) && window.upcomingGames.some(g => g.name === game.name))) {
       openRentalModal(game);
