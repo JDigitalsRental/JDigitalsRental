@@ -13,7 +13,7 @@
 <link rel="apple-touch-icon" href="assets/jdigitals-logo.png">
 
 <title>JDigitalsRental | PS5 Game Rentals</title>
-<!-- V10.4 Premium storefront: local filters and artwork, no added Firestore calls -->
+<!-- V10.5 Ultimate Premium Polish: V10.4.1 section order retained, local presentation only -->
 
 <meta
   name="description"
@@ -2480,12 +2480,15 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
     <a href="#about">About Us</a>
   </nav>
 
+  <div class="jdr105-header-actions">
+<div id="jdr8-entry"><button id="jdr8-open" type="button">Members Club · Sign In / Register</button></div>
   <a class="mini-cta" href="#games">
     Browse games ↗
   </a>
+  </div>
 
 </header>
-<div id="jdr8-entry"><button id="jdr8-open" type="button">Members Club · Sign In / Register</button></div>
+
 
 
 <!-- JDR 2.0: visual trust / navigation strip; no backend changes -->
@@ -2894,13 +2897,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
     </article>
 
 
-    <article class="jdr-swap-policy-card">
-      <b>♾️</b>
-      <h3>Monthly UNLI SWAP — Slot Rules</h3>
-      <p><strong>🎮 Non-Trophy UNLI SWAP (₱850/month):</strong> Swaps are allowed only to available Non-Trophy slots. Trophy slots are not included.</p>
-      <p><strong>🏆 Trophy UNLI SWAP (₱850/month):</strong> Swaps are allowed to available Trophy OR Non-Trophy slots.</p>
-      <p>Maximum 1 swap per week, 1 game at a time. All swaps depend on slot availability. Existing FULL / limited-slot restrictions still apply to new UNLI SWAP rentals.</p>
-    </article>
+
 
     <article>
 
@@ -2931,6 +2928,14 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
     </article>
 
   </div>
+
+  <article class="jdr-swap-policy-card">
+      <b>♾️</b>
+      <h3>Monthly UNLI SWAP — Slot Rules</h3>
+      <p><strong>🎮 Non-Trophy UNLI SWAP (₱850/month):</strong> Swaps are allowed only to available Non-Trophy slots. Trophy slots are not included.</p>
+      <p><strong>🏆 Trophy UNLI SWAP (₱850/month):</strong> Swaps are allowed to available Trophy OR Non-Trophy slots.</p>
+      <p>Maximum 1 swap per week, 1 game at a time. All swaps depend on slot availability. Existing FULL / limited-slot restrictions still apply to new UNLI SWAP rentals.</p>
+    </article>
 
 </section>
 
@@ -4223,57 +4228,26 @@ else {
 </script>
 
 
-<!-- Customer Reviews: continuous motion -->
+<!-- V10.5: snap-aligned review carousel; uses only already rendered reviews -->
 <script>
-(() => {
-  const track = document.getElementById('jdrReviewGrid');
-  const prev = document.getElementById('jdrReviewPrev');
-  const next = document.getElementById('jdrReviewNext');
-  const dots = document.getElementById('jdrReviewDots');
-  if (!track || !prev || !next || !dots) return;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const pause = document.createElement('button');
-  pause.type = 'button'; pause.className = 'jdr-carousel-arrow';
-  pause.textContent = 'Ⅱ'; pause.setAttribute('aria-label','Pause automatic reviews');
-  next.after(pause);
-  let cards=[], cycle=0, pos=0, last=0, until=0, paused=false, touching=false, target=null;
-  const speed=24;
-  const stride=()=>cards[0] ? cards[0].getBoundingClientRect().width+(parseFloat(getComputedStyle(track).gap)||0):0;
-  const mod=(n,m)=>((n%m)+m)%m;
-  function paint(){ if(!cycle)return; pos=mod(pos,cycle); track.scrollLeft=pos+cycle; }
-  function rebuild(){
-    observer.disconnect();
-    track.querySelectorAll('[data-jdr-clone]').forEach(x=>x.remove());
-    cards=[...track.children].filter(x=>x.classList.contains('jdr-review-card'));
-    dots.replaceChildren(); target=null; pos=0;
-    track.style.scrollSnapType='none'; track.style.scrollBehavior='auto';
-    cycle=cards.length*stride();
-    const active=cards.length>1 && cycle>track.clientWidth+1;
-    if(active){
-      const clone=card=>{const c=card.cloneNode(true); c.dataset.jdrClone='true'; c.setAttribute('aria-hidden','true'); c.querySelectorAll('a,button,[tabindex]').forEach(x=>x.tabIndex=-1); return c;};
-      track.prepend(...cards.map(clone)); track.append(...cards.map(clone)); paint();
-    }else{cycle=0;track.scrollLeft=0;}
-    prev.disabled=next.disabled=pause.disabled=!active;
-    observer.observe(track,{childList:true});
-  }
-  function move(dir){if(!cycle)return;target=pos+dir*stride();until=performance.now()+2500;if(reduced.matches){pos=target;target=null;paint();}}
-  prev.addEventListener('click',()=>move(-1)); next.addEventListener('click',()=>move(1));
-  pause.addEventListener('click',()=>{paused=!paused;pause.textContent=paused?'▶':'Ⅱ';pause.setAttribute('aria-label',paused?'Play automatic reviews':'Pause automatic reviews');});
-  track.addEventListener('touchstart',()=>{touching=true;target=null;},{passive:true});
-  const release=()=>{touching=false;until=performance.now()+2500;};
-  track.addEventListener('touchend',release,{passive:true});track.addEventListener('touchcancel',release,{passive:true});
-  function frame(now){
-    const dt=Math.min((now-last)/1000,.05);last=now;
-    if(cycle && !document.hidden){
-      if(touching || (now<until && target===null)){pos=mod(track.scrollLeft-cycle,cycle);}
-      else if(target!==null){const d=target-pos;const step=d*Math.min(1,dt*8);pos+=step;if(Math.abs(d)<.6){pos=target;target=null;}const before=pos;paint();if(target!==null)target+=pos-before;}
-      else if(!paused&&!reduced.matches&&!track.matches(':hover')&&!track.contains(document.activeElement)){pos+=speed*dt;paint();}
-    }
-    requestAnimationFrame(frame);
-  }
-  const observer=new MutationObserver(rebuild);
-  window.addEventListener('resize',rebuild);
-  rebuild();requestAnimationFrame(frame);
+(()=>{
+ const track=document.getElementById('jdrReviewGrid'),prev=document.getElementById('jdrReviewPrev'),next=document.getElementById('jdrReviewNext'),dots=document.getElementById('jdrReviewDots');
+ if(!track||!prev||!next||!dots)return;
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+ const pause=document.createElement('button');pause.type='button';pause.className='jdr-carousel-arrow';next.after(pause);
+ let points=[],index=0,paused=false,visible=false,interacting=false,timer=0,scrollFrame=0;
+ function updatePause(){pause.textContent=paused?'▶':'Ⅱ';pause.setAttribute('aria-label',paused?'Play automatic reviews':'Pause automatic reviews');pause.setAttribute('aria-pressed',String(paused));}
+ function paint(){Array.from(dots.children).forEach((b,i)=>{b.classList.toggle('active',i===index);if(i===index)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current');});}
+ function nearest(){let best=0;points.forEach((x,i)=>{if(Math.abs(track.scrollLeft-x)<Math.abs(track.scrollLeft-points[best]))best=i;});index=best;paint();}
+ function go(i,instant=false){if(points.length<2)return;index=(i+points.length)%points.length;track.scrollTo({left:points[index],behavior:instant||reduced.matches?'instant':'smooth'});paint();}
+ function rebuild(){const cards=Array.from(track.children).filter(x=>x.classList.contains('jdr-review-card'));const max=Math.max(0,track.scrollWidth-track.clientWidth);const first=cards[0]?.getBoundingClientRect().left||0;points=[0];for(const card of cards){const x=Math.min(max,Math.max(0,card.getBoundingClientRect().left-first));if(x-points[points.length-1]>2)points.push(x);}if(max-points[points.length-1]>2)points.push(max);dots.replaceChildren();if(points.length>1)points.forEach((_,i)=>{const b=document.createElement('button');b.type='button';b.className='jdr-carousel-dot';b.setAttribute('aria-label','Go to review position '+(i+1));b.onclick=()=>{go(i);restart();};dots.append(b);});prev.disabled=next.disabled=pause.disabled=points.length<2;nearest();}
+ function restart(){clearInterval(timer);timer=setInterval(()=>{if(!paused&&!reduced.matches&&visible&&!document.hidden&&!interacting&&!track.matches(':hover')&&!track.contains(document.activeElement)&&!pause.parentElement.contains(document.activeElement))go(index+1,index===points.length-1);},6500);}
+ prev.onclick=()=>{go(index-1,index===0);restart();};next.onclick=()=>{go(index+1,index===points.length-1);restart();};pause.onclick=()=>{paused=!paused;updatePause();restart();};
+ track.addEventListener('scroll',()=>{if(scrollFrame)return;scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;nearest();});},{passive:true});
+ track.addEventListener('pointerdown',()=>{interacting=true;},{passive:true});const release=()=>{interacting=false;restart();};window.addEventListener('pointerup',release,{passive:true});window.addEventListener('pointercancel',release,{passive:true});
+ track.tabIndex=0;track.setAttribute('aria-label','Customer recommendations carousel');track.addEventListener('keydown',e=>{if(e.target!==track)return;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();go(index+(e.key==='ArrowRight'?1:-1));restart();}});
+ new MutationObserver(rebuild).observe(track,{childList:true});if('ResizeObserver' in window)new ResizeObserver(rebuild).observe(track);else window.addEventListener('resize',rebuild);if('IntersectionObserver' in window)new IntersectionObserver(es=>{visible=es[0].isIntersecting;},{threshold:.15}).observe(track);else visible=true;
+ updatePause();rebuild();restart();
 })();
 </script>
 
@@ -7733,5 +7707,84 @@ body::after,.hero-copy::before{animation:none!important}
 })();
 
 </script>
+
+<!-- JDIGITALSRENTAL V10.5 — Ultimate Premium Polish. Presentation only. -->
+<style id="jdr105-polish">
+/* One unified navigation: original account button, same ID and handler. */
+.topbar{gap:clamp(8px,1.2vw,18px)!important;padding:9px clamp(12px,3vw,48px)!important;min-height:68px!important;justify-content:space-between!important}
+.topbar nav{gap:clamp(9px,1.15vw,18px)!important;font-size:12px!important}
+.jdr105-header-actions{display:flex;align-items:center;gap:8px;flex-shrink:0;margin-left:auto}
+.topbar #jdr8-entry{display:flex!important;padding:0!important;background:none!important;border:0!important;flex:none}
+.topbar #jdr8-open{min-height:40px;border:1px solid #5197ce!important;background:#122940!important;border-radius:10px!important;color:#e5f4ff!important;padding:9px 13px!important;font-size:0!important;white-space:nowrap;box-shadow:none!important}
+.topbar #jdr8-open::after{content:'My Account';font-size:12px;font-weight:800;letter-spacing:.1px}
+.topbar #jdr8-open:hover{background:#1a4167!important;border-color:#7dd1ff!important}
+.topbar .mini-cta{min-height:40px;display:inline-flex;align-items:center;padding:9px 14px!important;font-size:12px!important}
+@media(min-width:901px) and (max-width:1250px){.topbar{flex-wrap:wrap!important}.topbar nav{order:3;flex-basis:100%;justify-content:center;padding-top:1px}.topbar .jdr105-header-actions{margin-left:auto}}
+@media(max-width:900px){.topbar .mini-cta{display:none!important}.topbar nav{display:none!important}.topbar{flex-wrap:nowrap!important;min-height:60px!important}.topbar .brand{font-size:clamp(11px,2.75vw,16px)!important;gap:6px!important;min-width:0;flex-shrink:1!important}.topbar .brand-logo{flex-shrink:0;width:36px!important;height:36px!important}.topbar .jdr-rentplay-brand{padding-left:6px!important;gap:3px!important}.topbar #jdr8-open{padding:7px 9px!important;min-height:40px}.topbar #jdr8-open::after{content:'Account';font-size:11px}.jdr105-header-actions{gap:0;margin-left:0}}
+@media(max-width:350px){.topbar{padding-inline:8px!important;gap:5px!important}.topbar .brand{font-size:10px!important;gap:4px!important}.topbar .brand-logo{width:29px!important;height:29px!important}.topbar .jdr-rentplay-brand{padding-left:4px!important}.topbar #jdr8-open{padding-inline:7px!important}}
+/* Preserve the exact artwork; use a soft same-art edge fill instead of a blank frame. */
+#gameGrid .cover-wrap,#upcomingGames .cover-wrap,#jdrV4Showcase .jdr-release-art{isolation:isolate;background:#0a192c!important}
+#gameGrid .cover-wrap{aspect-ratio:5/6!important}
+#upcomingGames .cover-wrap,#jdrV4Showcase .jdr-release-art{aspect-ratio:4/3!important}
+#gameGrid .cover-wrap::before,#upcomingGames .cover-wrap::before,#jdrV4Showcase .jdr-release-art::before{content:''!important;display:block!important;position:absolute!important;inset:-20px!important;z-index:0!important;pointer-events:none!important;background-image:var(--jdr105-art,none)!important;background-size:cover!important;background-position:center!important;background-repeat:no-repeat!important;filter:blur(23px) brightness(.47) saturate(.85)!important;opacity:.94!important}
+#gameGrid .cover-wrap img.cover,#upcomingGames .cover-wrap img.cover,#jdrV4Showcase .jdr-release-art img{z-index:1!important;object-fit:contain!important;object-position:center!important;filter:none!important}
+#gameGrid .cover-wrap .tag,#upcomingGames .cover-wrap .tag,#jdrV4Showcase .jdr-release-badge{z-index:3!important}
+#gameGrid .mega-favorite,#upcomingGames .upcoming-badge{z-index:4!important}
+#jdrFeaturedPhoto{background-size:0 0!important;background-repeat:no-repeat!important}
+#jdrFeaturedPhoto::before{display:block!important;inset:-25px!important;filter:blur(27px) brightness(.48) saturate(.85)!important;background-size:cover!important}
+#jdrFeaturedPhoto::after{display:block!important;background-size:contain!important;background-repeat:no-repeat!important}
+/* More compact, consistent catalogue: keep full availability and existing details. */
+#gameGrid .game-info,#upcomingGames .game-info{gap:4px!important;padding:12px!important}
+#gameGrid .game-info h3,#upcomingGames .game-info h3{min-height:0!important;font-size:15px!important;line-height:1.3!important;margin:0!important}
+#gameGrid .meta,#upcomingGames .meta{margin:2px 0 4px!important}
+#gameGrid .availability,#upcomingGames .availability{padding:8px!important}
+#gameGrid .game-bottom,#upcomingGames .game-bottom{padding-top:5px!important;gap:6px!important}
+#gameGrid .jdr-compact-price{min-height:44px!important}
+#gameGrid .jdr-compact-hint{margin:0!important}
+#gameGrid .game-card,#upcomingGames .game-card,#upcomingGames .upcoming-game-card{background:linear-gradient(150deg,#102840,#09192b)!important}
+#games .mega-toolbar{gap:10px!important;padding:14px!important}
+#games .jdr104-quickstats button{padding:9px!important}
+/* Retain PS5 background; strengthen contrast without changing the artwork. */
+@media(min-width:901px){body{background-image:linear-gradient(180deg,rgba(1,8,22,.64),rgba(1,8,22,.77)),url('assets/premium-bg.png')!important;background-size:cover,cover!important;background-attachment:fixed!important}}
+@media(max-width:900px){body::before{background:linear-gradient(180deg,rgba(2,8,23,.55),rgba(2,8,23,.72)),url('assets/premium-bg.png') 18% center/cover no-repeat!important}}
+#games,#upcoming,#plans,#how,#rules,#faq,#about{scroll-margin-top:95px}
+#reviews,#jdrPremiumTrust{scroll-margin-top:95px}
+#plans,#how{padding-block:clamp(35px,5vw,62px)!important}
+#how>.section-heading,#how>.steps,#how>.jdr-swap-policy-card{max-width:1300px;margin-inline:auto!important}
+#how>.steps{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:13px!important;align-items:stretch!important}
+#how>.steps>article,#plans .steps>article{padding:clamp(15px,2vw,24px)!important;min-height:0!important;height:auto!important;border-radius:15px!important;background:linear-gradient(145deg,#112d4b,#0a1c32)!important}
+#how>.steps>article h3,#plans .steps>article h3{margin:14px 0 9px!important;font-size:clamp(16px,1.5vw,20px)!important;line-height:1.25!important}
+#how>.steps>article p,#plans .steps>article p{margin:6px 0!important;font-size:13px!important;color:#c0d4e9!important;line-height:1.6!important}
+#plans .steps{grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:13px!important;align-items:stretch!important}
+#plans .steps>article:last-child{border-color:#8b70cd!important;background:linear-gradient(145deg,#292547,#121c34)!important}
+#plans .steps>article:last-child .rental-plan-price{font-size:20px!important;color:#dfc9ff!important;font-weight:850!important}
+#how>.jdr-swap-policy-card{margin-top:15px!important;padding:18px 22px!important;background:linear-gradient(125deg,#102c47,#0b2039)!important;border:1px solid #487ca8!important;border-radius:15px!important}
+#how>.jdr-swap-policy-card>b{color:#8bd3ff;font-size:19px}
+#how>.jdr-swap-policy-card h3{display:inline;margin:0 0 0 8px!important;font-size:17px!important;color:#b5e2ff!important}
+#how>.jdr-swap-policy-card p{font-size:13px!important;line-height:1.6!important;margin:8px 0!important;color:#c0d4e9!important}
+/* Reviews: show complete cards at rest, no clones and no per-frame auto-scroll. */
+#jdrPremiumTrust #reviews .jdr-review-grid{display:flex!important;gap:14px!important;padding:4px 0 10px!important;align-items:stretch!important;scroll-snap-type:x mandatory!important;scroll-behavior:auto!important;scroll-padding:0!important}
+#jdrPremiumTrust #reviews .jdr-review-card{flex:0 0 calc((100% - 28px)/3)!important;align-self:stretch!important;min-height:0!important;max-height:none!important;height:auto!important;padding:17px!important;gap:10px!important;scroll-snap-align:start!important;border-radius:13px!important}
+#jdrPremiumTrust #reviews .jdr-review-quote{font-size:13px!important;line-height:1.65!important;color:#d6e4f3!important;flex:1 0 auto!important;overflow:visible!important;max-height:none!important;display:block!important}
+#jdrPremiumTrust #reviews .jdr-review-source{margin-top:auto!important}
+#reviews .jdr-carousel-dot{width:13px!important;height:13px!important;border:3px solid transparent!important;background-clip:content-box!important}
+#reviews .jdr-carousel-dot.active{width:25px!important}
+#reviews .jdr-review-grid:focus-visible{outline:2px solid #8bd3ff;outline-offset:3px}
+@media(max-width:1000px){#plans .steps{grid-template-columns:repeat(2,minmax(0,1fr))!important}#jdrPremiumTrust #reviews .jdr-review-card{flex-basis:calc((100% - 14px)/2)!important}}
+@media(max-width:700px){#gameGrid .game-info,#upcomingGames .game-info{padding:8px!important;gap:4px!important}#gameGrid .game-info h3,#upcomingGames .game-info h3{font-size:13px!important}#gameGrid .availability,#upcomingGames .availability{padding:6px!important}#gameGrid .cover-wrap{aspect-ratio:5/6!important}#games .mega-toolbar{padding:10px!important}#how>.steps{grid-template-columns:1fr!important;gap:10px!important}#plans .steps{gap:9px!important}#plans .steps>article{padding:12px!important}#plans .steps>article h3{font-size:15px!important;margin:8px 0!important}#plans .steps>article p{font-size:11px!important}#how>.jdr-swap-policy-card{padding:14px!important}#jdrPremiumTrust #reviews .jdr-review-card{flex-basis:100%!important;padding:15px!important}#reviews .jdr-review-intro{gap:10px!important}#reviews .jdr-review-link{font-size:12px!important}}
+@media(max-width:350px){#plans .steps{grid-template-columns:1fr!important}}
+@media(prefers-reduced-motion:reduce){#reviews .jdr-review-grid{scroll-behavior:auto!important}#reviews .jdr-carousel-arrow{transition:none!important}}
+</style>
+<script id="jdr105-artwork">
+(()=>{
+ const selector='#gameGrid .cover-wrap img.cover,#upcomingGames .cover-wrap img.cover,#jdrV4Showcase .jdr-release-art img';
+ function apply(img){if(!(img instanceof HTMLImageElement)||!img.matches(selector)||!img.complete||!img.naturalWidth)return;const src=img.currentSrc||img.src;if(!src)return;let url;try{url=new URL(src,location.href);if(!['http:','https:','file:','data:','blob:'].includes(url.protocol))return;}catch{return;}const frame=img.parentElement;if(!frame||frame.dataset.jdr105Art===url.href)return;frame.dataset.jdr105Art=url.href;frame.style.setProperty('--jdr105-art','url('+JSON.stringify(url.href)+')');}
+ document.addEventListener('load',e=>apply(e.target),true);
+ document.addEventListener('error',e=>{const img=e.target;if(img instanceof HTMLImageElement&&img.matches(selector)){img.parentElement?.style.removeProperty('--jdr105-art');if(img.parentElement)delete img.parentElement.dataset.jdr105Art;}},true);
+ const scan=el=>{if(el instanceof HTMLImageElement)apply(el);if(el instanceof Element)el.querySelectorAll(selector).forEach(apply);};
+ for(const id of ['gameGrid','upcomingGames','jdrV4ShowcaseTrack']){const grid=document.getElementById(id);if(!grid)continue;scan(grid);new MutationObserver(records=>{for(const r of records){if(r.type==='attributes'){const img=r.target;if(img instanceof HTMLImageElement){img.parentElement?.style.removeProperty('--jdr105-art');if(img.parentElement)delete img.parentElement.dataset.jdr105Art;apply(img);}}else for(const node of r.addedNodes)scan(node);}}).observe(grid,{childList:true,subtree:true,attributes:true,attributeFilter:['src','srcset']});}
+})();
+</script>
+
 </body>
 </html>
