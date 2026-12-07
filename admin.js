@@ -1,7 +1,7 @@
 import {initializeApp} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
 import {getAuth,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
 import {
-  getFirestore,collection,doc,getDocs,getDocsFromServer,getDocFromServer,onSnapshot,query,orderBy,limit,where,
+  getFirestore,collection,doc,getDocs,getDocsFromServer,getDocFromServer,onSnapshot,query,orderBy,limit,where,startAfter,
   setDoc,getDoc,updateDoc,deleteDoc,writeBatch,runTransaction,serverTimestamp
 } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
 import {getStorage,ref as storageRef,uploadBytes,getBlob,deleteObject} from "https://www.gstatic.com/firebasejs/12.19.0/firebase-storage.js";
@@ -3778,27 +3778,74 @@ function jdrFinderRender(){
 $('jdrFinderGame').onchange=jdrFinderRender;
 $('jdrFinderSlot').onchange=jdrFinderRender;
 $('jdrFinderRefresh').onclick=()=>psnLoad(false);
-/* V10.0 — Permanent sales, on-demand only; no new listeners or scheduled reads. */
+/* V10.1A — Permanent sales: cached inventory, explicit refresh and paged history. No new listeners. */
 function jdr10Revision(g){return JSON.stringify([g.inventoryRevision||null,g.updatedAt||null,g.status||'',g.trophyStatus||'',g.nonTrophyStatus||'',g.trophyDate||'',g.nonTrophyDate||'',g.permanentSale||null,g.permanentSoldTrophy||0,g.permanentSoldNonTrophy||0]);}
 function jdr10Money(raw,allowZero=false){const v=Number(raw);if(String(raw).trim()===''||!Number.isFinite(v)||v<(allowZero?0:0.01)||v>100000000||Math.abs(v*100-Math.round(v*100))>1e-5)throw Error('Enter a valid peso amount with at most two decimal places.');return Math.round(v*100)/100;}
 function jdr10Config(g){const x=g?.permanentSale||{};return {enabled:x.enabled===true,trophyEnabled:x.trophyEnabled===true,nonTrophyEnabled:x.nonTrophyEnabled===true,trophyPrice:Number(x.trophyPrice||0),nonTrophyPrice:Number(x.nonTrophyPrice||0)};}
 function jdr10Offer(g,slot){const x=jdr10Config(g);return x.enabled&&x[slot+'Enabled']&&x[slot+'Price']>0&&g?.status!=='upcoming';}
 function jdr10Guard(){if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin access required.');}
-{
+if(!$('jdr10HistoryLoad')){
+ $('jdr10Open').onclick=()=>jdrNotice('Please refresh after the V10.1A admin.html update. Permanent Sales is temporarily unavailable.');
+}else{
  const el=$,msg=el('jdr10Message');let records=[],busy=false,ready=false;
+ const PAGE_SIZE=10;let pages=[],pageIndex=-1,historyLoaded=false,historyEnd=false;
+ function inventoryReady(){return !!jdrFinderLoadedAt&&!jdrFinderFailed&&!jdrFinderLoading;}
+ function paintHistoryButtons(){el('jdr10HistoryLoad').disabled=busy;el('jdr10HistoryPrev').disabled=busy||pageIndex<=0;el('jdr10HistoryNext').disabled=busy||!historyLoaded||(pageIndex>=pages.length-1&&historyEnd);}
  function guard(){jdr10Guard();if(!ready)throw Error('Refresh records before proceeding.');}
- function controls(){for(const id of ['jdr10Refresh','jdr10Close','jdr10Game','jdr10Slot','jdr10Account','jdr10Save','jdr10Record'])el(id).disabled=busy||(!ready&&!['jdr10Refresh','jdr10Close'].includes(id));if(!busy&&ready)el('jdr10Record').disabled=!el('jdr10Account').value;}
+ function controls(){for(const id of ['jdr10Refresh','jdr10Close','jdr10Game','jdr10Slot','jdr10Account','jdr10Save','jdr10Record'])el(id).disabled=busy||(!ready&&!['jdr10Refresh','jdr10Close'].includes(id));if(!busy&&ready)el('jdr10Record').disabled=!inventoryReady()||!el('jdr10Account').value;paintHistoryButtons();}
  async function act(fn){if(busy)return;busy=true;controls();msg.textContent='Working…';try{jdr10Guard();await fn();}catch(e){msg.textContent='❌ '+(e.message||e);}finally{busy=false;controls();}}
- function renderHistory(){const q=el('jdr10Search').value.trim().toLowerCase(),host=el('jdr10History');host.replaceChildren();el('jdr10Total').textContent=money(records.reduce((n,x)=>n+Number(x.amount||0),0));el('jdr10Count').textContent=String(records.length);el('jdr10TrophyCount').textContent=String(records.filter(x=>x.slot==='trophy').length);el('jdr10NonCount').textContent=String(records.filter(x=>x.slot==='nonTrophy').length);const rows=records.filter(x=>[x.buyerName,x.gameName,x.email,x.paymentReference].join(' ').toLowerCase().includes(q));if(!rows.length)psnLine(host,'p','No matching sales.');for(const x of rows){const card=document.createElement('div');card.className='psn-entry';psnLine(card,'strong',`${x.gameName} • ${psnSlotLabel(x.slot)} • ${money(x.amount)}`);psnLine(card,'small',`Buyer: ${x.buyerName} • ${x.email}`);psnLine(card,'small',`${x.saleDate} • Fully paid • No rental expiry`);if(x.paymentReference)psnLine(card,'small',x.paymentReference);psnLine(card,'small','Sale ID: '+x.id);host.append(card);}}
- function choices(){const gameId=el('jdr10Game').value,slot=el('jdr10Slot').value,g=gameCache.get(gameId),prev=el('jdr10Account').value;const a=el('jdr10Account');a.replaceChildren(psnOption('','Select available PSN account'));if(ready&&jdr10Offer(g,slot)&&getSlotStatus(g,slot)==='available')for(const x of psnAccounts.filter(x=>x.email&&psnAccounts.filter(a=>String(a.email||'').toLowerCase()===String(x.email).toLowerCase()).length===1&&x.gameIds?.length===1&&x.gameIds[0]===gameId&&jdr10Free(x,slot,psnRentals)))a.append(psnOption(x.id,x.email));if([...a.options].some(o=>o.value===prev))a.value=prev;el('jdr10Amount').value=jdr10Config(g)[slot+'Price']||'';el('jdr10Proof').checked=false;controls();}
+ function renderHistory(){
+  const q=el('jdr10Search').value.trim().toLowerCase(),host=el('jdr10History');host.replaceChildren();
+  el('jdr10Total').textContent=historyLoaded?money(records.reduce((n,x)=>n+Number(x.amount||0),0)):'—';
+  el('jdr10Count').textContent=historyLoaded?String(records.length):'—';
+  el('jdr10TrophyCount').textContent=historyLoaded?String(records.filter(x=>x.slot==='trophy').length):'—';
+  el('jdr10NonCount').textContent=historyLoaded?String(records.filter(x=>x.slot==='nonTrophy').length):'—';
+  el('jdr10HistoryPage').textContent=historyLoaded?'Page '+(pageIndex+1)+' • '+records.length+' records • Search filters this page only.':'History not loaded. Click Load / refresh history.';
+  if(!historyLoaded){psnLine(host,'p','Sales history is loaded only when requested, to save Firestore reads.');return;}
+  const rows=records.filter(x=>[x.buyerName,x.gameName,x.email,x.paymentReference].join(' ').toLowerCase().includes(q));
+  if(!rows.length)psnLine(host,'p','No matching sales on this page.');
+  for(const x of rows){const card=document.createElement('div');card.className='psn-entry';psnLine(card,'strong',`${x.gameName} • ${psnSlotLabel(x.slot)} • ${money(x.amount)}`);psnLine(card,'small',`Buyer: ${x.buyerName} • ${x.email}`);psnLine(card,'small',`${x.saleDate} • Fully paid • No rental expiry`);if(x.paymentReference)psnLine(card,'small',x.paymentReference);psnLine(card,'small','Sale ID: '+x.id);host.append(card);}
+ }
+ function showHistoryPage(i){pageIndex=i;records=pages[i].map(d=>({...d.data(),id:d.id}));historyLoaded=true;renderHistory();paintHistoryButtons();}
+ async function fetchHistory(reset=false){
+  const col=collection(db,'permanentSales'),constraints=[orderBy('createdAt','desc')];
+  if(!reset&&pages.length){const last=pages[pages.length-1].at(-1);if(!last)return;constraints.push(startAfter(last));}
+  constraints.push(limit(PAGE_SIZE));
+  const result=await getDocsFromServer(query(col,...constraints));
+  if(reset){pages=[result.docs];historyEnd=result.size<PAGE_SIZE;showHistoryPage(0);}
+  else if(result.empty){historyEnd=true;paintHistoryButtons();msg.textContent='No more sales records.';return;}
+  else{pages.push(result.docs);historyEnd=result.size<PAGE_SIZE;showHistoryPage(pages.length-1);}
+  msg.textContent='Sales history loaded. Up to 10 records per page.';
+ }
+ function choices(){const gameId=el('jdr10Game').value,slot=el('jdr10Slot').value,g=gameCache.get(gameId),prev=el('jdr10Account').value;const a=el('jdr10Account');a.replaceChildren(psnOption('','Select available PSN account'));if(ready&&inventoryReady()&&jdr10Offer(g,slot)&&getSlotStatus(g,slot)==='available')for(const x of psnAccounts.filter(x=>x.email&&psnAccounts.filter(a=>String(a.email||'').toLowerCase()===String(x.email).toLowerCase()).length===1&&x.gameIds?.length===1&&x.gameIds[0]===gameId&&jdr10Free(x,slot,psnRentals)))a.append(psnOption(x.id,x.email));if([...a.options].some(o=>o.value===prev))a.value=prev;el('jdr10Amount').value=jdr10Config(g)[slot+'Price']||'';el('jdr10Proof').checked=false;controls();}
  function settings(){const x=jdr10Config(gameCache.get(el('jdr10Game').value));el('jdr10Enabled').checked=x.enabled;el('jdr10TEnabled').checked=x.trophyEnabled;el('jdr10NEnabled').checked=x.nonTrophyEnabled;el('jdr10TPrice').value=x.trophyPrice||'';el('jdr10NPrice').value=x.nonTrophyPrice||'';choices();}
- async function load(){ready=false;controls();const [games,accounts,rentals,sales]=await Promise.all([getDocsFromServer(collection(db,'games')),getDocsFromServer(collection(db,'psnAccounts')),getDocsFromServer(collection(db,'psnRentals')),getDocsFromServer(collection(db,'permanentSales'))]);gameCache=new Map(games.docs.map(d=>[d.id,d.data()]));psnAccounts=accounts.docs.map(d=>({...d.data(),id:d.id}));psnRentals=rentals.docs.map(d=>({...d.data(),id:d.id}));records=sales.docs.map(d=>({...d.data(),id:d.id})).sort((a,b)=>(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0));const select=el('jdr10Game'),prev=select.value;select.replaceChildren(psnOption('','Select game'));for(const [id,g] of [...gameCache].sort((a,b)=>gameName(a[1]).localeCompare(gameName(b[1]))))select.append(psnOption(id,gameName(g)+(jdr10Config(g).enabled?' • SALE ON':'')));if([...select.options].some(o=>o.value===prev))select.value=prev;jdrFinderLoadedAt=new Date();jdrFinderFailed=false;
- await loadAdminGames(new Map([['games',Promise.resolve(games)]]));psnGameChoices();psnAccountChoices();psnRender();psnLibraryRender();renderPsnExpiryAlerts();v4RenderCalendar();if(jdrRentalsMounted)jdrGameRentalFilter();
- ready=true;settings();renderHistory();msg.textContent='Records refreshed. Settings affect selected games only.';}
- el('jdr10Open').onclick=()=>{openModal('jdr10Modal');act(load);};el('jdr10Close').onclick=()=>{if(!busy)closeModal('jdr10Modal');};el('jdr10Refresh').onclick=()=>act(load);el('jdr10Game').onchange=settings;el('jdr10Slot').onchange=choices;el('jdr10Account').onchange=()=>{el('jdr10Proof').checked=false;controls();};el('jdr10Search').oninput=renderHistory;
- el('jdr10Save').onclick=()=>act(async()=>{guard();const id=el('jdr10Game').value;if(!id)throw Error('Select a game.');const enabled=el('jdr10Enabled').checked,trophyEnabled=el('jdr10TEnabled').checked,nonTrophyEnabled=el('jdr10NEnabled').checked;const trophyPrice=jdr10Money(el('jdr10TPrice').value||'0',true),nonTrophyPrice=jdr10Money(el('jdr10NPrice').value||'0',true);if(enabled&&(!trophyEnabled&&!nonTrophyEnabled||trophyEnabled&&!trophyPrice||nonTrophyEnabled&&!nonTrophyPrice))throw Error('Select at least one slot and set a positive price for each enabled slot.');const ref=doc(db,'games',id);await runTransaction(db,async tx=>{const g=await tx.get(ref);if(!g.exists())throw Error('Game missing.');if(enabled&&g.data().status==='upcoming')throw Error('Cannot enable sales for an upcoming game.');tx.update(ref,{permanentSale:{enabled,trophyEnabled,nonTrophyEnabled,trophyPrice,nonTrophyPrice},updatedAt:serverTimestamp()});});const updated={...gameCache.get(id),permanentSale:{enabled,trophyEnabled,nonTrophyEnabled,trophyPrice,nonTrophyPrice}};gameCache.set(id,updated);const opt=el('jdr10Game').selectedOptions[0];if(opt)opt.textContent=gameName(updated)+(enabled?' • SALE ON':'');settings();msg.textContent='✅ Game settings saved. Customer purchase display is not installed yet.';});
+ async function load(force=false){
+  ready=false;controls();
+  if(force){
+   jdrFinderFailed=true;
+   const [games,accounts,rentals]=await Promise.all([getDocsFromServer(collection(db,'games')),getDocsFromServer(collection(db,'psnAccounts')),getDocsFromServer(collection(db,'psnRentals'))]);
+   gameCache=new Map(games.docs.map(d=>[d.id,d.data()]));psnAccounts=accounts.docs.map(d=>({...d.data(),id:d.id}));psnRentals=rentals.docs.map(d=>({...d.data(),id:d.id}));jdrFinderLoadedAt=new Date();jdrFinderFailed=false;
+   await loadAdminGames(new Map([['games',Promise.resolve(games)]]));psnGameChoices();psnAccountChoices();psnRender();psnLibraryRender();renderPsnExpiryAlerts();v4RenderCalendar();if(jdrRentalsMounted)jdrGameRentalFilter();
+  }
+  if(!gameCache.size)throw Error('Games not loaded yet. Reopen after dashboard startup or click Refresh inventory.');
+  const select=el('jdr10Game'),prev=select.value;select.replaceChildren(psnOption('','Select game'));
+  for(const [id,g] of [...gameCache].sort((a,b)=>gameName(a[1]).localeCompare(gameName(b[1]))))select.append(psnOption(id,gameName(g)+(jdr10Config(g).enabled?' • SALE ON':'')));
+  if([...select.options].some(o=>o.value===prev))select.value=prev;
+  ready=true;settings();renderHistory();
+  msg.textContent=(force?'Inventory refreshed from server.':'Using existing dashboard records (no new inventory reads).')+(inventoryReady()?' PSN last loaded '+jdrFinderLoadedAt.toLocaleString('en-PH',{timeZone:'Asia/Manila'})+' PH. Final sale still requires server verification.':' PSN records not ready; use Refresh inventory before recording a sale.');
+ }
+ el('jdr10Open').onclick=()=>{openModal('jdr10Modal');act(()=>load(false));};
+ el('jdr10Close').onclick=()=>{if(!busy)closeModal('jdr10Modal');};
+ el('jdr10Refresh').onclick=()=>act(()=>load(true));
+ el('jdr10Game').onchange=settings;el('jdr10Slot').onchange=choices;
+ el('jdr10Account').onchange=()=>{el('jdr10Proof').checked=false;controls();};
+ el('jdr10Search').oninput=renderHistory;
+ el('jdr10HistoryLoad').onclick=()=>act(()=>fetchHistory(true));
+ el('jdr10HistoryPrev').onclick=()=>{if(!busy&&pageIndex>0)showHistoryPage(pageIndex-1);};
+ el('jdr10HistoryNext').onclick=()=>{if(busy||!historyLoaded)return;if(pageIndex<pages.length-1)showHistoryPage(pageIndex+1);else if(!historyEnd)act(()=>fetchHistory(false));};
+ el('jdr10Save').onclick=()=>act(async()=>{guard();const id=el('jdr10Game').value;if(!id)throw Error('Select a game.');const enabled=el('jdr10Enabled').checked,trophyEnabled=el('jdr10TEnabled').checked,nonTrophyEnabled=el('jdr10NEnabled').checked;const trophyPrice=jdr10Money(el('jdr10TPrice').value||'0',true),nonTrophyPrice=jdr10Money(el('jdr10NPrice').value||'0',true);if(enabled&&(!trophyEnabled&&!nonTrophyEnabled||trophyEnabled&&!trophyPrice||nonTrophyEnabled&&!nonTrophyPrice))throw Error('Select at least one slot and set a positive price for each enabled slot.');const ref=doc(db,'games',id);await runTransaction(db,async tx=>{const g=await tx.get(ref);if(!g.exists())throw Error('Game missing.');if(enabled&&g.data().status==='upcoming')throw Error('Cannot enable sales for an upcoming game.');tx.update(ref,{permanentSale:{enabled,trophyEnabled,nonTrophyEnabled,trophyPrice,nonTrophyPrice},updatedAt:serverTimestamp()});});const updated={...gameCache.get(id),permanentSale:{enabled,trophyEnabled,nonTrophyEnabled,trophyPrice,nonTrophyPrice}};gameCache.set(id,updated);const opt=el('jdr10Game').selectedOptions[0];if(opt)opt.textContent=gameName(updated)+(enabled?' • SALE ON':'');settings();msg.textContent='✅ Game settings saved. Customer display follows the saved settings.';});
  el('jdr10SaleForm').onsubmit=e=>{e.preventDefault();act(async()=>{
-  guard();const gameId=el('jdr10Game').value,slot=el('jdr10Slot').value,accountId=el('jdr10Account').value,buyerName=el('jdr10Buyer').value.trim(),paymentReference=el('jdr10Note').value.trim(),amount=jdr10Money(el('jdr10Amount').value);if(!gameId||!accountId||!['trophy','nonTrophy'].includes(slot)||!buyerName||buyerName.length>100||paymentReference.length>250||!el('jdr10Proof').checked)throw Error('Complete the buyer, account, slot, payment and verification fields.');
+  guard();if(!inventoryReady())throw Error('Refresh inventory before recording a sale.');const gameId=el('jdr10Game').value,slot=el('jdr10Slot').value,accountId=el('jdr10Account').value,buyerName=el('jdr10Buyer').value.trim(),paymentReference=el('jdr10Note').value.trim(),amount=jdr10Money(el('jdr10Amount').value);if(!gameId||!accountId||!['trophy','nonTrophy'].includes(slot)||!buyerName||buyerName.length>100||paymentReference.length>250||!el('jdr10Proof').checked)throw Error('Complete the buyer, account, slot, payment and verification fields.');
   const displayGame=gameCache.get(gameId),displayAccount=psnAccounts.find(a=>a.id===accountId);const saved=jdr10Config(displayGame);if(el('jdr10Enabled').checked!==saved.enabled||el('jdr10TEnabled').checked!==saved.trophyEnabled||el('jdr10NEnabled').checked!==saved.nonTrophyEnabled||Number(el('jdr10TPrice').value||0)!==saved.trophyPrice||Number(el('jdr10NPrice').value||0)!==saved.nonTrophyPrice)throw Error('Save changed game settings first.');if(!jdr10Offer(displayGame,slot)||!displayAccount||!jdr10Free(displayAccount,slot,psnRentals))throw Error('Slot unavailable. Refresh records.');
   if(!await jdrConfirm(`Record PERMANENT SALE?\n\nGame: ${gameName(displayGame)}\nSlot: ${psnSlotLabel(slot)}\nPSN: ${displayAccount.email}\nBuyer: ${buyerName}\nPaid: ${money(amount)}\n\nThis slot will be permanently locked from rentals and swaps. There is no automatic expiry or undo. Confirm only after payment and actual access verification.`)){msg.textContent='Cancelled.';return;}
   const gr=doc(db,'games',gameId),ar=doc(db,'psnAccounts',accountId);const base=await getDocFromServer(gr);if(!base.exists())throw Error('Game missing.');
@@ -3821,7 +3868,7 @@ function jdr10Guard(){if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin ac
   });
   // Payment and lock already committed. Refresh errors must never suggest repeating a sale.
   el('jdr10Buyer').value='';el('jdr10Note').value='';el('jdr10Proof').checked=false;ready=false;
-  try{await load();await v4LoadFinance();msg.textContent='✅ Permanent sale saved. Sale ID: '+saleRef.id;}catch(err){msg.textContent='✅ Sale saved (ID '+saleRef.id+'). Refresh failed: '+err.message+'. Do not record it again.';}
+  try{const reloadHistory=historyLoaded;pages=[];records=[];pageIndex=-1;historyLoaded=false;historyEnd=false;renderHistory();await load(true);if(reloadHistory)await fetchHistory(true);await v4LoadFinance();msg.textContent='✅ Permanent sale saved. Sale ID: '+saleRef.id;}catch(err){msg.textContent='✅ Sale saved (ID '+saleRef.id+'). Refresh failed: '+err.message+'. Do not record it again.';}
  });};
  controls();
 }
