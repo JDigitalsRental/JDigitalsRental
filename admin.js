@@ -106,8 +106,8 @@ function changeDetails(before,after){
     const oldDate=dateToInput(before[fields.date]);
     const newDate=dateToInput(after[fields.date]);
 
-    if(oldDate!==newDate)
-      changes.push(`${label} return: ${oldDate||"Not set"} → ${newDate||"Not set"}`);
+    if(oldDate!==newDate||jdr109bExact(before[fields.date])!==jdr109bExact(after[fields.date]))
+      changes.push(`${label} return: ${jdr109bLabel(before[fields.date])||"Not set"} → ${jdr109bLabel(after[fields.date])||"Not set"}`);
   }
 
   if(before.status!==after.status)
@@ -302,7 +302,16 @@ function closeModal(id){
   $(id).classList.remove("active");
 }
 
+// V10.9B — public expiry, exact only when a recorded offset timestamp exists.
+function jdr109bExact(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))return null;
+  const ms=Date.parse(value);return Number.isFinite(ms)?ms:null;
+}
+function jdr109bDay(ms){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(ms)).map(p=>[p.type,p.value]));return `${parts.year}-${parts.month}-${parts.day}`;}
+function jdr109bLabel(value){const ms=jdr109bExact(value);return ms===null?String(value||''):new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(ms)+' PHT';}
+
 function dateToInput(value){
+  const exact=jdr109bExact(value);if(exact!==null)return jdr109bDay(exact);
   if(!value||/available now/i.test(String(value)))
     return "";
 
@@ -341,7 +350,7 @@ function todayISO(){
 
 function isDue(date){
   const iso=dateToInput(date);
-  return !!iso&&iso<=todayISO();
+  const exact=jdr109bExact(date);return exact!==null?exact<=Date.now():!!iso&&iso<=todayISO();
 }
 
 function addWeek(iso){
@@ -568,7 +577,7 @@ function slotHTML(game,slot){
               ?"No rental expiry"
           :state==="upcoming"
             ?"Not released yet"
-            :"Expected return: "+esc(date||"Date not set")
+            :"Expected return: "+esc(jdr109bLabel(date)||"Date not set")
       }
     </div>
   `;
@@ -607,16 +616,19 @@ async function loadAdminGames(startupReads=null){
           const raw=g[slotFields(slot).date];
           const iso=dateToInput(raw);
 
-          if(iso===today){
+          if(jdr109bExact(raw)!==null&&jdr109bExact(raw)<=Date.now()){
+            overdue++;
+            alerts.push({id:gameDoc.id,name,label,iso,raw,kind:"Overdue",rank:0});
+          }else if(iso===today){
             dueToday++;
             alerts.push({
-              id:gameDoc.id,name,label,iso,
+              id:gameDoc.id,name,label,iso,raw,
               kind:"Due Today",rank:1
             });
           }else if(iso&&iso<today){
             overdue++;
             alerts.push({
-              id:gameDoc.id,name,label,iso,
+              id:gameDoc.id,name,label,iso,raw,
               kind:"Overdue",rank:0
             });
           }
@@ -734,7 +746,7 @@ async function loadAdminGames(startupReads=null){
     detail.textContent=
       item.label+
       " • Expected return: "+
-      dateToText(item.iso)+
+      (jdr109bLabel(item.raw)||dateToText(item.iso))+
       " • Awaiting confirmed return";
 
     info.append(title,detail);
@@ -761,7 +773,7 @@ function updateManageSlotUI(slot){
 
   const state=
     status==="available"?"available":
-    isDue(date)?"due":"rented";
+    isDue(dateToInput(gameCache.get(selectedGameId)?.[slotFields(slot).date])===date?gameCache.get(selectedGameId)?.[slotFields(slot).date]:date)?"due":"rented";
 
   const badge=$(prefix+"Badge");
 
@@ -1145,6 +1157,13 @@ $("saveGameChanges").addEventListener("click",async()=>{
     btn.disabled=true;
 
     const previous=gameCache.get(selectedGameId);
+    for(const slot of ['trophy','nonTrophy']){
+      const f=slotFields(slot),old=previous[f.date];
+      if(jdr109bExact(old)!==null&&!jdr10HasSales(previous)){
+        if(updates[f.status]!==previous[f.status]||dateToInput(updates[f.date])!==dateToInput(old))throw Error('Use Renters & PSN to change the status or expiry of a timed rental.');
+        updates[f.date]=old;
+      }
+    }
     if(jdr10HasSales(previous))for(const k of ['status','availableDate','trophyStatus','trophyDate','nonTrophyStatus','nonTrophyDate'])delete updates[k];
     const next={...previous,...updates};
 
@@ -1212,6 +1231,8 @@ async function confirmReturn(slot){
 
   const label=slot==="trophy"?"Trophy":"Non-Trophy";
   const fields=slotFields(slot);
+
+  if(jdr109bExact(g[fields.date])!==null){jdrNotice("Use Renters & PSN to confirm the actual timed rental return.");return;}
 
   if(getSlotStatus(g,slot)==="available"){
     jdrNotice(label+" slot is already available.");
@@ -1396,6 +1417,7 @@ async function extendRental(slot){
     return;
   }
 
+  if(jdr109bExact(game[fields.date])!==null){jdrNotice("Use Renters & PSN to extend a timed rental.");return;}
   const oldDate=dateToInput(game[fields.date]);
 
   if(!oldDate||oldDate!==el.date.value){
@@ -2613,7 +2635,12 @@ function jdrPublicSlotFromRentals(gameId,slot,accounts,rentals){
  if(soldOut)return {status:'currently-rented',date:'Permanent slots sold',soldCount,soldOut};
  if(unsold.some(a=>jdr10Free(a,slot,rentals)))return {status:'available',date:'Available Now',soldCount,soldOut};
  const active=rentals.filter(r=>unsold.some(a=>a.id===r.accountId)&&r.slot===slot&&r.status==='rented'&&/^\d{4}-\d{2}-\d{2}$/.test(r.returnDate||''));
- return {status:'currently-rented',date:active.length?dateToText(active.map(r=>r.returnDate).sort()[0]):'Not available',soldCount,soldOut};
+ const day=active.map(r=>r.returnDate).sort()[0];
+ const earliest=active.filter(r=>r.returnDate===day);
+ const times=earliest.map(r=>{const ms=jdr109bExact(r.returnAt);return ms!==null&&jdr109bDay(ms)===day?ms:null;});
+ // A legacy slot on the earliest day could return before a timed one; never invent its time.
+ const date=!day?'Not available':times.every(ms=>ms!==null)?new Date(Math.min(...times)+8*3600000).toISOString().replace('Z','+08:00'):dateToText(day);
+ return {status:'currently-rented',date,soldCount,soldOut};
 }
 $("psnExtendApply").onclick=async()=>{
  if(jdrPaidExtensionBusy)return;
@@ -2662,7 +2689,7 @@ $("psnExtendApply").onclick=async()=>{
    const freshOwners=ownerSnaps.filter(s=>s.exists()).map(s=>({id:s.id,...s.data()}));
    if(jdr10Sold(freshOwners.find(a=>a.id===fresh.accountId),fresh.slot))throw Error('This slot has a permanent sale lock.');
    if(freshOthers.some(r=>r.accountId===fresh.accountId&&r.status==='rented'))throw Error('Conflicting active renter on this PSN account.');
-   const publicSlot=jdrPublicSlotFromRentals(fresh.gameId,fresh.slot,freshOwners,[...freshOthers,{id:rentalId,...fresh,returnDate:newReturn}]);
+   const publicSlot=jdrPublicSlotFromRentals(fresh.gameId,fresh.slot,freshOwners,[...freshOthers,{id:rentalId,...fresh,returnDate:newReturn,...newExact}]);
    tx.update(rentalRef,{returnDate:newReturn,...newExact,updatedAt:serverTimestamp(),lastPaidExtensionId:financeId,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
    if(fresh.memberUid)jdr85History(tx,fresh.memberUid,rentalId,{...fresh,returnDate:newReturn,...newExact,...(Number.isFinite(fresh.estimatePaid)?{estimatePaid:fresh.estimatePaid+amount}:{})});
    if(publicSlot){
