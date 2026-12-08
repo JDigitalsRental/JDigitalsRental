@@ -4779,44 +4779,41 @@ function slotIsRented(game, account) {
   return game.status === "currently-rented";
 }
 
+// V10.9B — public expiry, exact only when a recorded offset timestamp exists.
+function jdr109bExact(value){
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value))return null;
+  const ms=Date.parse(value);return Number.isFinite(ms)?ms:null;
+}
+function jdr109bDay(ms){const parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(ms)).map(p=>[p.type,p.value]));return `${parts.year}-${parts.month}-${parts.day}`;}
+function jdr109bLabel(value){const ms=jdr109bExact(value);return ms===null?String(value||''):new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Manila',year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',hour12:true}).format(ms)+' PHT';}
+function jdr109bDateOnly(value){
+ const exact=jdr109bExact(value);if(exact!==null)return jdr109bDay(exact);
+ const s=String(value||'').trim();let m=s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+ if(m){const day=m[0],ms=Date.parse(day+'T00:00:00+08:00');return Number.isFinite(ms)&&jdr109bDay(ms)===day?day:'';}
+ m=s.match(/^([A-Za-z]+) (\d{1,2}),? (\d{4})$/);if(!m)return '';
+ const months=['january','february','march','april','may','june','july','august','september','october','november','december'];const month=months.findIndex(x=>x===m[1].toLowerCase()||x.slice(0,3)===m[1].toLowerCase());if(month<0)return '';
+ return jdr109bDateOnly(m[3]+'-'+String(month+1).padStart(2,'0')+'-'+m[2].padStart(2,'0'));
+}
+function jdr109bCountdown(value,now=Date.now()){
+ const exact=jdr109bExact(value),day=jdr109bDateOnly(value);if(!day)return '';
+ if(exact===null){const today=jdr109bDay(now);if(day<today)return 'Return date passed — awaiting admin confirmation';if(day===today)return 'Due today — confirm return time with admin';const days=Math.round((Date.parse(day)-Date.parse(today))/86400000);return 'Expected return in '+days+' day'+(days===1?'':'s')+' · Time not recorded';}
+ const diff=exact-now;if(diff<=0)return 'Expected return time reached — awaiting admin confirmation';const mins=Math.ceil(diff/60000);return 'Estimated return in '+Math.floor(mins/1440)+'d '+Math.floor(mins%1440/60)+'h '+mins%60+'m';
+}
+function jdr109bMemberLabel(date,exact){return jdr109bExact(exact)!==null&&jdr109bDay(jdr109bExact(exact))===date?jdr109bLabel(exact):(date||'Not assigned')+(date?' · Time not recorded':'');}
 function slotIsDueForReturn(game, account) {
-  if (jdr10SoldOut(game, account)) return false;
-  if (!slotIsRented(game, account)) return false;
-
-  const type = normalizedAccount(account);
-
-  if (!type) return false;
-
-  const raw = type === "trophy"
-    ? game.trophyDate
-    : game.nonTrophyDate;
-
-  if (
-    !raw ||
-    /available now/i.test(String(raw))
-  ) {
-    return false;
-  }
-
-  const date = new Date(raw);
-
-  if (Number.isNaN(date.getTime())) {
-    return false;
-  }
-
-  const today = new Date();
-
-  today.setHours(0, 0, 0, 0);
-  date.setHours(0, 0, 0, 0);
-
-  return date <= today;
+ if(jdr10SoldOut(game,account)||!slotIsRented(game,account))return false;
+ const type=normalizedAccount(account);if(!type)return false;
+ const raw=type==='trophy'?game.trophyDate:game.nonTrophyDate;
+ const exact=jdr109bExact(raw),day=jdr109bDateOnly(raw);
+ return exact!==null?exact<=Date.now():!!day&&day<=jdr109bDay(Date.now());
 }
 function availabilityHTML(game, account) {
   if (jdr10SoldOut(game, account)) return `<div class="availability jdr10-sold"><strong>♛ SOLD OUT</strong><div>${normalizedAccount(account)==='trophy'?'🏆 Trophy':'🎮 Non-Trophy'}: All slots permanently sold</div></div>`;
   const rented = slotIsRented(game, account);
   const due = rented && slotIsDueForReturn(game, account);
   const trophy = normalizedAccount(account) === "trophy";
-  const date = trophy ? game.trophyDate : game.nonTrophyDate;
+  const raw = trophy ? game.trophyDate : game.nonTrophyDate;
+  const date = jdr109bLabel(raw);
   const label = trophy ? "🏆 Trophy" : "🎮 Non-Trophy";
   const border = due ? "#eabf42" : rented ? "#ff4768" : "#19d97c";
   const background = due ? "rgba(120,87,14,.35)" : rented
@@ -4826,12 +4823,13 @@ function availabilityHTML(game, account) {
     ? "🔴 CURRENTLY RENTED" : "🟢 AVAILABLE";
 
   return `
-    <div class="availability ${rented ? "rented" : "available"}"
+    <div data-jdr109-due="${due}" class="availability ${rented ? "rented" : "available"}"
       style="margin-bottom:6px;padding:9px;border-radius:9px;
       border:1px solid ${border};background:${background};">
       <strong style="color:${color}">${status}</strong>
       <div>${label}: ${escapeHTML(rented ? (date || "Date TBA") : "Available Now")}</div>
       ${due ? '<div style="font-size:11px;color:#ffe18a">Awaiting confirmed return — Join Waiting List</div>' : ''}
+      ${rented&&jdr109bCountdown(raw)?`<div class="jdr-return-timer ${due?'overdue':''}">⏳ ${escapeHTML(jdr109bCountdown(raw))}</div>`:''}
     </div>
   `;
 }
@@ -4845,8 +4843,8 @@ function jdr104Returning(game, now=Date.now()) {
   return ['trophy','nonTrophy'].some(slot=>{
     if(jdr10SoldOut(game,slot)||!slotIsRented(game,slot))return false;
     const raw=slot==='trophy'?game.trophyDate:game.nonTrophyDate;
-    const date=new Date(raw).getTime();
-    return Number.isFinite(date)&&date<=now+3*86400000;
+    const exact=jdr109bExact(raw),day=jdr109bDateOnly(raw);
+    return exact!==null?exact<=now+3*86400000:!!day&&day<=jdr109bDay(now+3*86400000);
   });
 }
 function jdr104Weekly(game, filter='all') {
@@ -6224,6 +6222,7 @@ window.showFacebookReminder = function(message) {
     refreshAccess();
   }
   for(const event of ['firestoreGamesLoaded','jdr10CatalogUnavailable','offline','online'])window.addEventListener(event,refreshAvailability);
+  setInterval(()=>{if(!document.hidden&&overlay.classList.contains('open'))refreshAvailability();},60000);
 
   function open(game) {
     if (!game) return;
@@ -6566,13 +6565,14 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
       if(badge.textContent!==label)badge.textContent=label;
     }
   }
-  function readDate(s){if(!s)return null;const d=new Date(s);return Number.isFinite(d.getTime())?d:null}
-  function countdownText(d){const now=Date.now(),end=new Date(d);end.setHours(0,0,0,0);const diff=end.getTime()-now;if(diff<=0)return '⏳ Expected return date reached — awaiting admin confirmation';const days=Math.floor(diff/86400000),hrs=Math.floor(diff%86400000/3600000),mins=Math.floor(diff%3600000/60000);return '⏳ Estimated return in '+(days?days+'d ':'')+hrs+'h '+mins+'m';}
   function updateCards(){
     for(const card of grid.querySelectorAll('.game-card')){
       const name=card.querySelector('h3')?.textContent;const g=availableGames().find(x=>x.name===name);if(!g)continue;
-      // The main card button now opens Game Details; no duplicate cover button.
-      const boxes=card.querySelectorAll('.availability');[['trophy','trophyDate'],['nonTrophy','nonTrophyDate']].forEach(([slot,key],i)=>{const box=boxes[i];if(!box)return;let timer=box.querySelector('.jdr-return-timer');const rented=typeof slotIsRented==='function'&&slotIsRented(g,slot);const date=readDate(g[key]);if(!rented||!date){timer?.remove();return}if(!timer){timer=document.createElement('div');timer.className='jdr-return-timer';box.appendChild(timer)}timer.textContent=countdownText(date);timer.classList.toggle('overdue',date.getTime()<Date.now())});
+      const boxes=card.querySelectorAll('.availability');[['trophy','trophyDate'],['nonTrophy','nonTrophyDate']].forEach(([slot,key],index)=>{
+        const box=boxes[index];if(!box||jdr10SoldOut(g,slot)||!slotIsRented(g,slot))return;
+        const due=slotIsDueForReturn(g,slot);if(box.dataset.jdr109Due!==String(due)){box.outerHTML=availabilityHTML(g,slot);return;}
+        const timer=box.querySelector('.jdr-return-timer'),label=jdr109bCountdown(g[key]);if(timer&&label)timer.textContent='⏳ '+label;
+      });
     }
   }
   let pending=false;function refresh(){if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;drawTrending();updateCards()})}
@@ -7295,7 +7295,7 @@ body{background-color:#030814}
     let rented=false;
     try{rented=typeof slotIsRented==='function'?slotIsRented(match,key):false}catch(e){}
     const span=document.createElement('span');span.className=rented?'busy':'ok';
-    const date=key==='trophy'?match.trophyDate:match.nonTrophyDate;
+    const date=jdr109bLabel(key==='trophy'?match.trophyDate:match.nonTrophyDate);
     span.textContent=caption+': '+(jdr10SoldOut(match,key)?'Sold Out':rented?'Currently Rented'+(date?' · '+date:''):'Available Now');
     statuses.append(span);
    }
@@ -7648,7 +7648,7 @@ async function syncMember(u){
   document.getElementById('jdr87-records').textContent='';document.getElementById('jdr87-eligibility').textContent=r?.status!=='active'?'VIP benefits require active membership.':tier===0?'Bronze: earn points to unlock VIP benefits.': ['','Silver: ₱25 birthday voucher and exclusive promos.','Gold: ₱50 birthday voucher, exclusive promos and priority waiting list.','Platinum: ₱75 birthday voucher, exclusive promos, priority waiting list, early reservations and 1 monthly bonus swap.','Legendary: ₱100 birthday voucher, exclusive promos, priority waiting list, early reservations, 2 monthly bonus swaps and VIP support.'][tier];el('membercard').hidden=false;el('syncstatus').textContent='Member profile loaded.';jdr106Paint();jdr1071MemberReady();
  }catch(e){if(String(e.code||'').includes('resource-exhausted'))jdr89ProfileCooldown.set(u.uid,Date.now()+300000);if(current()){console.error('Member profile sync',e);el('syncstatus').textContent='Unable to load member profile ('+(e.code||'error')+').';el('retry').hidden=false;}}
 }
-async function clubHistory(kind){const u=auth.currentUser,v=syncVersion;if(!u?.emailVerified)return;const out=el(kind==='rentals'?'historyout':'pointsout');out.textContent='Loading…';try{const c=kind==='rentals'?'memberRentalHistory':'memberPointsHistory';const snap=await getDocs(query(collection(memberDb,c,u.uid,'records'),orderBy(kind==='rentals'?'updatedAt':'createdAt','desc'),limit(30)));if(auth.currentUser?.uid!==u.uid||v!==syncVersion)return;out.replaceChildren();const add=(tag,t,parent=out,cls='')=>{const n=document.createElement(tag);n.textContent=t;if(cls)n.className=cls;parent.append(n);return n;};if(kind==='rentals'){const active=snap.docs.filter(d=>d.data().status==='rented'),past=snap.docs.filter(d=>d.data().status!=='rented');add('p','Smart Rental Dashboard · V8.6.1',out,'jdr86-tag');add('h3','Active Rentals');if(!active.length)add('p','No active rentals right now. Your countdown and request buttons will appear here when a rental is linked to your membership.',out,'club-record');const activeList=add('div','',out);add('h3','Completed Rental History');if(!past.length)add('p','No previous rentals yet.');const pastList=add('div','',out);for(const d of [...active,...past]){const r=d.data(),card=add('div','',r.status==='rented'?activeList:pastList,'club-record');add('strong',r.gameName||'Game',card);add('p',[(r.slot==='trophy'?'Trophy':r.slot==='nontrophy'?'Non-Trophy':r.slot),(r.status==='rented'?'Currently Rented':r.status==='returned'?'Returned':r.status)].filter(Boolean).join(' · '),card);add('p','Recorded return date: '+(r.returnDate||'Not assigned'),card);if(r.status==='rented'){card.classList.add('jdr86-active');add('p','CURRENT RENTAL',card,'jdr86-tag');if(/^\d{4}-\d{2}-\d{2}$/.test(r.returnDate||'')){const clock=add('p','',card,'jdr86-clock');clock.dataset.expiry=r.returnDate;jdr86Tick();}const reward=jdr86Reward,life=Number(reward?.lifetimePoints||0),mult=life>=10000?2:life>=5000?1.5:life>=2500?1.25:life>=1000?1.1:1;add('p',reward?.status!=='active'?'Rewards require active membership.':Number.isFinite(r.estimatePaid)?'Estimated rewards: +'+Math.floor(Math.floor(r.estimatePaid/10)*mult+1e-9)+' points (subject to payment and return verification)':'Estimated rewards: awaiting payment information',card);const actions=add('div','',card,'jdr86-actions');for(const action of ['Extension','Game Swap']){const b=add('button','Request '+action,actions);b.type='button';b.onclick=()=>{const message='Hi JDigitalsRental! I would like to request a '+action.toLowerCase()+'. Game: '+(r.gameName||'Game')+' | Slot: '+(r.slot||'')+' | Return date: '+(r.returnDate||'')+' | Rental ID: '+d.id;const panel=add('div','',card,'club-record');const t=add('textarea','',panel);t.value=message;t.readOnly=true;t.rows=4;const copy=add('button','Copy request',panel);copy.type='button';copy.onclick=async()=>{try{await navigator.clipboard.writeText(message);copy.textContent='Copied';}catch{t.select();copy.textContent='Select and copy message';}};const link=add('a','Open Facebook Page',panel,'club-contact');link.href='https://www.facebook.com/share/1DajrF4mTy/';link.target='_blank';link.rel='noopener noreferrer';add('p','Send the message to our page. Subject to admin approval and availability.',panel);actions.querySelectorAll('button').forEach(x=>x.disabled=true);};}} }}else{add('h3','Points history');if(!snap.size)add('p','No transactions');for(const d of snap.docs){const r=d.data(),card=add('div','',out,'club-record'),delta=Number(r.delta||0);add('strong',({redeem:'Discount redeemed',adjust:'Points adjustment',activate:'Membership activated',rental:'Rental reward',status:'Status update'})[r.kind]||'Transaction',card);add('p',(delta>0?'+':'')+delta+' points',card,delta<0?'club-negative':'club-positive');add('p',r.createdAt?.toDate?.().toLocaleDateString('en-PH')||'',card);}}add('p',kind==='rentals'?'Showing up to 30 recent records. Rental dates reflect the last linked record.':'Showing up to 30 recent transactions.');}catch(e){if(v===syncVersion)out.textContent='Unable to load history. Try again.';}}
+async function clubHistory(kind){const u=auth.currentUser,v=syncVersion;if(!u?.emailVerified)return;const out=el(kind==='rentals'?'historyout':'pointsout');out.textContent='Loading…';try{const c=kind==='rentals'?'memberRentalHistory':'memberPointsHistory';const snap=await getDocs(query(collection(memberDb,c,u.uid,'records'),orderBy(kind==='rentals'?'updatedAt':'createdAt','desc'),limit(30)));if(auth.currentUser?.uid!==u.uid||v!==syncVersion)return;out.replaceChildren();const add=(tag,t,parent=out,cls='')=>{const n=document.createElement(tag);n.textContent=t;if(cls)n.className=cls;parent.append(n);return n;};if(kind==='rentals'){const active=snap.docs.filter(d=>d.data().status==='rented'),past=snap.docs.filter(d=>d.data().status!=='rented');add('p','Smart Rental Dashboard · V8.6.1',out,'jdr86-tag');add('h3','Active Rentals');if(!active.length)add('p','No active rentals right now. Your countdown and request buttons will appear here when a rental is linked to your membership.',out,'club-record');const activeList=add('div','',out);add('h3','Completed Rental History');if(!past.length)add('p','No previous rentals yet.');const pastList=add('div','',out);for(const d of [...active,...past]){const r=d.data(),card=add('div','',r.status==='rented'?activeList:pastList,'club-record');add('strong',r.gameName||'Game',card);add('p',[(r.slot==='trophy'?'Trophy':r.slot==='nontrophy'?'Non-Trophy':r.slot),(r.status==='rented'?'Currently Rented':r.status==='returned'?'Returned':r.status)].filter(Boolean).join(' · '),card);add('p','Rental start: '+jdr109bMemberLabel(r.startDate,r.startAt),card);add('p','Expected return: '+jdr109bMemberLabel(r.returnDate,r.returnAt),card);if(r.status==='rented'){card.classList.add('jdr86-active');add('p','CURRENT RENTAL',card,'jdr86-tag');if(/^\d{4}-\d{2}-\d{2}$/.test(r.returnDate||'')){const clock=add('p','',card,'jdr86-clock');clock.dataset.expiry=r.returnDate;clock.dataset.expiryExact=jdr109bExact(r.returnAt)!==null&&jdr109bDay(jdr109bExact(r.returnAt))===r.returnDate?r.returnAt:'';jdr86Tick();}const reward=jdr86Reward,life=Number(reward?.lifetimePoints||0),mult=life>=10000?2:life>=5000?1.5:life>=2500?1.25:life>=1000?1.1:1;add('p',reward?.status!=='active'?'Rewards require active membership.':Number.isFinite(r.estimatePaid)?'Estimated rewards: +'+Math.floor(Math.floor(r.estimatePaid/10)*mult+1e-9)+' points (subject to payment and return verification)':'Estimated rewards: awaiting payment information',card);const actions=add('div','',card,'jdr86-actions');for(const action of ['Extension','Game Swap']){const b=add('button','Request '+action,actions);b.type='button';b.onclick=()=>{const message='Hi JDigitalsRental! I would like to request a '+action.toLowerCase()+'. Game: '+(r.gameName||'Game')+' | Slot: '+(r.slot||'')+' | Expected return: '+jdr109bMemberLabel(r.returnDate,r.returnAt)+' | Rental ID: '+d.id;const panel=add('div','',card,'club-record');const t=add('textarea','',panel);t.value=message;t.readOnly=true;t.rows=4;const copy=add('button','Copy request',panel);copy.type='button';copy.onclick=async()=>{try{await navigator.clipboard.writeText(message);copy.textContent='Copied';}catch{t.select();copy.textContent='Select and copy message';}};const link=add('a','Open Facebook Page',panel,'club-contact');link.href='https://www.facebook.com/share/1DajrF4mTy/';link.target='_blank';link.rel='noopener noreferrer';add('p','Send the message to our page. Subject to admin approval and availability.',panel);actions.querySelectorAll('button').forEach(x=>x.disabled=true);};}} }}else{add('h3','Points history');if(!snap.size)add('p','No transactions');for(const d of snap.docs){const r=d.data(),card=add('div','',out,'club-record'),delta=Number(r.delta||0);add('strong',({redeem:'Discount redeemed',adjust:'Points adjustment',activate:'Membership activated',rental:'Rental reward',status:'Status update'})[r.kind]||'Transaction',card);add('p',(delta>0?'+':'')+delta+' points',card,delta<0?'club-negative':'club-positive');add('p',r.createdAt?.toDate?.().toLocaleDateString('en-PH')||'',card);}}add('p',kind==='rentals'?'Showing up to 30 recent records. Rental dates reflect the last linked record.':'Showing up to 30 recent transactions.');}catch(e){if(v===syncVersion)out.textContent='Unable to load history. Try again.';}}
 
 
 document.getElementById('jdr87-refresh').onclick=async()=>{const u=auth.currentUser,v=syncVersion,out=document.getElementById('jdr87-records');if(!u?.emailVerified)return;out.textContent='Loading…';try{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit'}).formatToParts(new Date()),y=parts.find(x=>x.type==='year').value,m=parts.find(x=>x.type==='month').value;const [b,s]=await Promise.all([getDoc(doc(memberDb,'memberVouchers',u.uid,'records','birthday_'+y)),getDoc(doc(memberDb,'memberVouchers',u.uid,'records','bonus_'+y+'_'+m))]);if(v!==syncVersion||auth.currentUser?.uid!==u.uid)return;out.textContent=(b.exists()?'Birthday voucher: ₱'+b.data().amount+' — '+b.data().status:'Birthday voucher: not issued this year')+' | Bonus swaps recorded this month: '+(s.data()?.used||0);}catch(e){if(v===syncVersion)out.textContent='Unable to load VIP records. Try again.';}};
@@ -7667,7 +7667,7 @@ async function redemption84(submit=false){
 }
 el('requestredeem').onclick=()=>{const n=jdr106Selected;if(!n||jdr106Busy||jdr106Pending)return;if(window.confirm('Request a ₱'+n/4+' rental discount for '+n+' points? Points are deducted only on admin approval.'))redemption84(true);};el('refreshredeem').onclick=()=>redemption84();
 
-function jdr86Tick(){if(!dialog.open)return;for(const n of dialog.querySelectorAll("[data-expiry]")){const ms=Date.parse(n.dataset.expiry+"T00:00:00+08:00")-Date.now();const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Manila",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());const get=k=>day.find(x=>x.type===k).value;const today=get("year")+"-"+get("month")+"-"+get("day");n.textContent=n.dataset.expiry===today?"Due today — confirm return time with admin":ms<=0?"Return date passed — contact admin":Math.floor(ms/86400000)+"d "+Math.floor(ms/3600000)%24+"h "+Math.floor(ms/60000)%60+"m until return date (PH time)";}}
+function jdr86Tick(){if(!dialog.open)return;for(const n of dialog.querySelectorAll('[data-expiry]'))n.textContent=jdr109bCountdown(n.dataset.expiryExact||n.dataset.expiry); }
 setInterval(jdr86Tick,30000);
 function clubTab(key){if(key==='rentals')clubHistory('rentals');if(key==='rewards')redemption84();dialog.querySelectorAll('[data-club-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.clubTab===key)));dialog.querySelectorAll('[data-club-panel]').forEach(p=>p.hidden=p.dataset.clubPanel!==key);dialog.scrollTop=0;}
 dialog.querySelectorAll('[data-club-tab],[data-club-go]').forEach(b=>b.addEventListener('click',()=>clubTab(b.dataset.clubTab||b.dataset.clubGo)));
