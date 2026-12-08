@@ -3454,7 +3454,7 @@ body{background-image:radial-gradient(ellipse 65% 28% at 50% 0%,rgba(0,122,255,.
 
     </div>
 
-<div id="jdr1071RentalPoints" hidden><strong></strong><p>Estimated base points on eligible completed rentals, before member multiplier and any discount. Admin verifies payment and return.</p><button type="button" id="jdr1071RentJoin">Members Club — Free registration / My Account</button><small>Guest rentals are welcome.</small></div>
+<div id="jdr1071RentalPoints" hidden><span class="jdr1072-reward-label">🎁 YOUR RENTAL REWARDS</span><strong aria-live="polite"></strong><p></p><button type="button" id="jdr1071RentJoin" disabled>Members Club — Free registration / My Account</button><small>Estimate before discounts; points require an eligible completed rental and admin confirmation.</small></div>
 
     <button
       id="continueRental"
@@ -5109,7 +5109,7 @@ function updateRentalPrice() {
     price === null
       ? "Select rental period and slot"
       : money(price);
-  const preview=document.getElementById('jdr1071RentalPoints');if(preview){preview.hidden=price===null||!selectedAccount||!selectedPeriod||slotIsRented(selectedGame,selectedAccount)||jdr10SoldOut(selectedGame,selectedAccount);if(!preview.hidden){preview.querySelector('strong').textContent='Estimated '+Math.floor(Math.max(0,Number(price)||0)/10)+' base reward points';}}
+
 }
 
 let jdr10RentalSubmitting = false;
@@ -7065,6 +7065,31 @@ function init(){
  [oldPeriod,oldAccounts,oldInfo,oldPrice].forEach(el=>el?.classList.add('jdr-builder-choices-hidden'));
  const policy=card.querySelector('.jdr-return-policy');
  if(policy)policy.before(summary);else submit.before(summary);
+ const rewardPreview=document.getElementById('jdr1071RentalPoints');
+ if(rewardPreview)summary.append(rewardPreview);
+ let memberEstimate=rewardPreview?.jdrMemberEstimate||{state:'loading',tier:0};
+ function updateRewardPreview(){
+  if(!rewardPreview)return;
+  const game=selectedGame&&jdr10Latest(selectedGame);
+  const amount=getRentalPrice(game,selectedPeriod,selectedAccount);
+  const usable=modal.classList.contains('active')&&mode==='new'&&!!game&&!!slot.value&&!!plan.value&&!!selectedPeriod&&!!selectedAccount&&Number.isFinite(amount)&&amount>0&&!jdr10SoldOut(game,selectedAccount);
+  rewardPreview.hidden=!usable;
+  if(!usable)return;
+  const waiting=slotIsRented(game,selectedAccount),base=Math.floor(amount/10);
+  const active=memberEstimate.state==='active';
+  const tier=active?memberEstimate.tier:0;
+  const mult=[1,1.1,1.25,1.5,2][tier]||1;
+  const pts=Math.floor(base*mult+1e-9);
+  const heading=rewardPreview.querySelector('strong'),detail=rewardPreview.querySelector('p'),join=rewardPreview.querySelector('button');
+  const label=active?`+${pts} Estimated Reward Points`:`+${base} Potential Base Points`;
+  const stateText=active?`${['Bronze','Silver','Gold','Platinum','Legendary'][tier]} Gamer · ${mult}× multiplier`:memberEstimate.state==='guest'?'Join our free Members Club to earn rewards.':memberEstimate.state==='loading'?'Membership status not yet loaded; base estimate only.':'Active, verified membership required to earn points.';
+  const message=stateText+(waiting?' · Waiting list only: no points until an eligible rental is completed.':'');
+  if(heading.textContent!==label)heading.textContent=label;
+  if(detail.textContent!==message)detail.textContent=message;
+  const buttonText=memberEstimate.state==='guest'?'Join Members Club — FREE':'Open My Account';
+  if(join.textContent!==buttonText)join.textContent=buttonText;
+ }
+ document.addEventListener('jdr1072-member-preview',e=>{memberEstimate=e.detail||{state:'loading',tier:0};updateRewardPreview();});
  submit.after(swapButton,footnote);
  const slot=fields.querySelector('#jdrSlotChoice'),plan=fields.querySelector('#jdrPlanChoice'),payment=fields.querySelector('#jdrPaymentMethod');
  let mode='new';
@@ -7079,6 +7104,7 @@ function init(){
   document.getElementById('jdrBuilderStatus').textContent=!slot.value?'Select account':status.includes('Sold Out')?'Sold out — choose another slot':status.includes('Waiting')?'Waiting list / confirm availability':'Confirm availability with admin';
   if(mode==='swap')info.textContent='Active Monthly UNLI SWAP renter? Request a game swap through Messenger. We will verify your active rental plan and swap eligibility. This does not create a new rental or waiting-list entry.';
   else info.textContent='New rental: select account, plan, and payment. If the slot is rented, the existing waiting-list process applies.';
+  updateRewardPreview();
  }
  function choose(type,value){
   const cls=type==='account'?'account-option':'period-option';
@@ -7123,6 +7149,7 @@ function init(){
    setTimeout(update,30);
   }
   wasOpen=isOpen;
+  if(!isOpen)updateRewardPreview();
  }).observe(modal,{attributes:true,attributeFilter:['class']});
  const priceObserver=new MutationObserver(update);priceObserver.observe(price,{childList:true,characterData:true,subtree:true});
  update();
@@ -7565,6 +7592,10 @@ let jdr86Reward=null;
 let jdr106Selected=0,jdr106Pending=false,jdr106Busy=false;
 const jdr106Cards=[...dialog.querySelectorAll('[data-jdr106-cost]')];
 function jdr106Paint(){
+ const u=auth.currentUser, memberState=!u?'guest':!u.emailVerified?'unverified':jdr86Reward?.status==='active'?'active':jdr86Reward?'inactive':'loading';
+ const estimate={state:memberState,tier:memberState==='active'?jdr88Rank(Number(jdr86Reward.lifetimePoints||0)):0};
+ const preview=document.getElementById('jdr1071RentalPoints');if(preview)preview.jdrMemberEstimate=estimate;
+ document.dispatchEvent(new CustomEvent('jdr1072-member-preview',{detail:estimate}));
  const r=jdr86Reward, active=r?.status==='active', points=Number.isFinite(r?.points)?r.points:0;
  const can=n=>active&&points>=n&&!jdr106Pending;
  if(!can(jdr106Selected))jdr106Selected=0;
@@ -7579,6 +7610,7 @@ for(const b of jdr106Cards)b.addEventListener('click',()=>{jdr106Selected=Number
 const jdr106Join=document.getElementById('jdr106-join');
 jdr106Join.disabled=false;
 jdr106Join.onclick=()=>{if(dialog.open)return;if(!auth.currentUser)mode(true);msg('');dialog.showModal();};
+document.getElementById('jdr1071RentJoin').disabled=false;
 document.getElementById('jdr1071RentJoin').onclick=()=>jdr106Join.click();
 
 const jdr89ProfileCooldown=new Map();
@@ -7934,6 +7966,12 @@ body::after,.hero-copy::before{animation:none!important}
 </style>
 <style id="jdr1071-style">
 #jdr107PromoOut{width:100%;display:grid;gap:8px}.jdr1071-live{border-color:#cba353!important;box-shadow:0 0 20px #d5a74d38}.jdr1071-kicker{font-size:10px;font-weight:800;letter-spacing:1.2px;color:#f8d68d}.jdr1071-title{font-size:20px;color:#ffe3a6}.jdr1071-amount{font-size:clamp(32px,4vw,48px);line-height:1.1;color:#f5cf7a}.jdr1071-clock{font-weight:700;color:#f4d28a}.jdr1071-claim,.jdr1071-join{display:block;width:100%;text-align:center;padding:11px;border-radius:9px;border:1px solid #b48b45;color:#ffe6ae!important;background:#553c19;font-weight:800;text-decoration:none}.jdr1071-join{background:#153855;border-color:#4a8fc3;color:#e4f1ff!important;cursor:pointer}.topbar #jdr8-open{position:relative}.topbar #jdr8-open.jdr1071-unread::before{content:'';position:absolute;right:2px;top:2px;width:9px;height:9px;border:1px solid #fff;background:#ed5373;border-radius:50%;box-shadow:0 0 7px #ed5373}.jdr1071-live{animation:jdr1071Gold 3s ease-in-out infinite}@keyframes jdr1071Gold{50%{box-shadow:0 0 24px #e5b95d70}}#jdr1071RentalPoints{margin:12px 0;padding:13px;border:1px solid #9e8149;border-radius:12px;background:#29241c;color:#f7d893}#jdr1071RentalPoints[hidden]{display:none!important}#jdr1071RentalPoints p,#jdr1071RentalPoints small{display:block;font-size:12px;line-height:1.5;color:#d7dce5}#jdr1071RentJoin{width:100%;border:1px solid #a98746;background:#48361c;color:#ffe3a1;border-radius:8px;padding:9px;font-weight:700;margin:5px 0;cursor:pointer}@media(prefers-reduced-motion:reduce){.jdr1071-live{animation:none}}
+</style>
+<style id="jdr1072-reward-preview-style">
+#rentalModal #jdr1071RentalPoints{margin:12px 0 0;padding:14px;background:linear-gradient(145deg,#352a1b,#1a2232);border:1px solid #a7874a;border-radius:12px;color:#ffe0a1;text-align:left}
+#rentalModal #jdr1071RentalPoints .jdr1072-reward-label{display:block;font-size:11px;font-weight:800;letter-spacing:.9px;color:#f4ce7b;margin-bottom:7px}
+#rentalModal #jdr1071RentalPoints>strong{display:block;font-size:clamp(18px,3vw,24px);line-height:1.25;color:#ffe1a1;margin:0 0 7px;overflow-wrap:anywhere}
+#rentalModal #jdr1071RentalPoints p{margin:5px 0 8px}#rentalModal #jdr1071RentalPoints[hidden]{display:none!important}#rentalModal #jdr1071RentJoin:disabled{opacity:.6;cursor:not-allowed}
 </style>
 </body>
 </html>
