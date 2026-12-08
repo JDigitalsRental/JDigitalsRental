@@ -4796,10 +4796,10 @@ function jdr109bDateOnly(value){
 }
 function jdr109bCountdown(value,now=Date.now()){
  const exact=jdr109bExact(value),day=jdr109bDateOnly(value);if(!day)return '';
- if(exact===null){const today=jdr109bDay(now);if(day<today)return 'Return date passed — awaiting admin confirmation';if(day===today)return 'Due today — confirm return time with admin';const days=Math.round((Date.parse(day)-Date.parse(today))/86400000);return 'Expected return in '+days+' day'+(days===1?'':'s')+' · Time not recorded';}
+ if(exact===null){const today=jdr109bDay(now);if(day<today)return 'Return date passed — awaiting admin confirmation';if(day===today)return 'Due today — confirm return time with admin';const days=Math.round((Date.parse(day)-Date.parse(today))/86400000);return 'Expected return in '+days+' day'+(days===1?'':'s');}
  const diff=exact-now;if(diff<=0)return 'Expected return time reached — awaiting admin confirmation';const mins=Math.ceil(diff/60000);return 'Estimated return in '+Math.floor(mins/1440)+'d '+Math.floor(mins%1440/60)+'h '+mins%60+'m';
 }
-function jdr109bMemberLabel(date,exact){return jdr109bExact(exact)!==null&&jdr109bDay(jdr109bExact(exact))===date?jdr109bLabel(exact):(date||'Not assigned')+(date?' · Time not recorded':'');}
+function jdr109bMemberLabel(date,exact){return jdr109bExact(exact)!==null&&jdr109bDay(jdr109bExact(exact))===date?jdr109bLabel(exact):(date||'Not assigned');}
 function slotIsDueForReturn(game, account) {
  if(jdr10SoldOut(game,account)||!slotIsRented(game,account))return false;
  const type=normalizedAccount(account);if(!type)return false;
