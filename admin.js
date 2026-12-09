@@ -763,6 +763,7 @@ async function loadAdminGames(startupReads=null){
     alertBox.appendChild(row);
   }
 
+  jdrGameFirstChoices();
   jdrFinderRender();
   // Waiting-list total is updated by the bounded notification listener.
 }
@@ -816,6 +817,7 @@ function jdrRestoreRentalPanel(){
  if(section){const host=$('rentalManagementModal').querySelector('.management-modal-card')||$('rentalManagementModal').querySelector('.manage-modal-card');host.appendChild(section);}
  jdrRentalsMounted=false;
  jdrRentalScopeGameId=null;
+ jdrGameFirstChoices();
  $('rentalSearch').value='';
  psnRender();
 }
@@ -876,9 +878,7 @@ function jdrPrefillAccountSlot(accountId,slot,rental){
  if(jdr10Sold(psnAccounts.find(a=>a.id===accountId),slot)){jdrNotice('This slot is permanently sold.');return;}
  const form=$('psnRentalForm');if(!form)return;
  $('psnRentalEditId').value=rental?.id||'';
- $('psnRentalAccount').value=accountId;
- psnRentalGameChoices();
- $('psnRentalGame').value=jdrRentalScopeGameId||'';
+ jdrGameFirstPrefill(jdrRentalScopeGameId||'',accountId);
  $('psnRentalSlot').value=slot;
  $('psnRenterName').value=rental?.renterName||'';$('jdr92RentalPhone').value=rental?.phoneNumber||'';
  $('psnStartDate').value=rental?.startDate||'';
@@ -891,19 +891,8 @@ function jdrGameRentalFilter(){
  if(!jdrRentalsMounted||!selectedGameId)return;
  const gameId=selectedGameId;
  jdrRentalScopeGameId=gameId;
- const select=$('psnRentalAccount');
- const old=select.value;
- select.replaceChildren(psnOption('','Select PSN account for this game'));
  const owners=psnAccounts.filter(a=>(a.gameIds||[]).includes(gameId));
- owners.forEach(a=>select.append(psnOption(a.id,a.email+(a.region?' • '+a.region:''))));
- if(owners.some(a=>a.id===old))select.value=old;
- else if(owners.length===1)select.value=owners[0].id;
- psnRentalGameChoices();
- const gameSelect=$('psnRentalGame');
- gameSelect.disabled=false;
- if(select.value && owners.some(a=>a.id===select.value && (a.gameIds||[]).includes(gameId))){
-  gameSelect.value=gameId;
- }
+ jdrGameFirstChoices(gameId,$('psnRentalAccount').value);
  const title=psnGameTitle(gameId);
  $('jdrGameRentalSummary').textContent='🎮 '+title+' • '+owners.length+' PSN account(s) own this game. Choose an account to assign a renter. Only rentals for this game are shown below.';
  $('rentalSearch').value='';
@@ -2393,17 +2382,40 @@ function psnGameChoices(){
   const o=psnOption(id,gameName(g));o.selected=chosen.has(id);select.append(o);
  }
 }
-function psnAccountChoices(){
- const s=$("psnRentalAccount"),previous=s.value;s.replaceChildren(psnOption("","Select PSN account"));
- for(const a of psnAccounts)s.append(psnOption(a.id,a.email+(a.region?" • "+a.region:"")));
- if(psnAccounts.some(a=>a.id===previous))s.value=previous;
- psnRentalGameChoices();
+// V10.10.2 — Game-first rental selection. All choices are derived from existing in-memory inventory.
+function jdrGameFirstChoices(gameId=$('psnRentalGame').value, accountId=$('psnRentalAccount').value){
+ const game=$('psnRentalGame'), account=$('psnRentalAccount');
+ const scoped=jdrRentalsMounted&&jdrRentalScopeGameId;
+ const ids=scoped?[jdrRentalScopeGameId]:[...gameCache.keys()].sort((a,b)=>psnGameTitle(a).localeCompare(psnGameTitle(b)));
+ if(scoped)gameId=jdrRentalScopeGameId;
+ game.replaceChildren(psnOption('','Select game first'));
+ for(const id of ids){
+  const count=psnAccounts.filter(a=>(a.gameIds||[]).includes(id)).length;
+  game.append(psnOption(id,psnGameTitle(id)+' • '+count+' PSN account'+(count===1?'':'s')));
+ }
+ game.value=ids.includes(gameId)?gameId:'';
+ // Keep scoped game selectable for form validation, but offer only that game.
+ game.disabled=false;
+ jdrGameFirstAccounts(accountId);
 }
-function psnRentalGameChoices(){
- const s=$("psnRentalGame"),previous=s.value,a=psnAccounts.find(a=>a.id===$("psnRentalAccount").value);
- s.replaceChildren(psnOption("","Select game"));
- for(const id of a?.gameIds||[])s.append(psnOption(id,psnGameTitle(id)));
- if((a?.gameIds||[]).includes(previous))s.value=previous;
+function jdrGameFirstAccounts(accountId=$('psnRentalAccount').value){
+ const gameId=$('psnRentalGame').value, select=$('psnRentalAccount');
+ const owners=gameId?psnAccounts.filter(a=>(a.gameIds||[]).includes(gameId)).sort((a,b)=>(a.email||'').localeCompare(b.email||'')):[];
+ select.replaceChildren(psnOption('',!gameId?'Choose game first':owners.length?'Select matching PSN email':'No PSN accounts linked'));
+ const state=(a,slot)=>jdr10Sold(a,slot)?'Sold':jdr10Free(a,slot,psnRentals)?'Available':'Occupied';
+ for(const a of owners){
+  select.append(psnOption(a.id,(a.email||'No email')+(a.region?' • '+a.region:'')+' | T: '+state(a,'trophy')+' / NT: '+state(a,'nonTrophy')));
+ }
+ select.value=owners.some(a=>a.id===accountId)?accountId:'';
+ select.disabled=!gameId||!owners.length;
+ const hint=$('jdrGameFirstHint');
+ if(hint)hint.textContent=!gameId?'Choose a game to see its linked PSN emails.':!owners.length?'No linked PSN account. Add this game to an account in PSN Management.':owners.length+' matching PSN account(s) • T = Trophy, NT = Non-Trophy. Slot labels use loaded records; verify before assigning.';
+}
+function psnAccountChoices(){jdrGameFirstChoices();}
+function jdrGameFirstPrefill(gameId,accountId){jdrGameFirstChoices(gameId,accountId);jdrGameFirstClearVoucherCheck();}
+function jdrGameFirstClearVoucherCheck(){
+ if($('jdr110AdminResult'))$('jdr110AdminResult').textContent='';
+ if($('jdr110AdminNoStack'))$('jdr110AdminNoStack').checked=false;
 }
 function psnClearAccount(){
  $("psnAccountForm").reset();$("psnAccountEditId").value="";
@@ -2412,8 +2424,8 @@ function psnClearAccount(){
 function psnClearRental(){
  $("psnRentalForm").reset();$("psnRentalEditId").value="";$("psnExtendAmount").value="";if($('jdr110AdminResult'))$('jdr110AdminResult').textContent='';
  $("psnRentalSave").textContent="💾 Save Assignment";
- if(jdrRentalsMounted)jdrGameRentalFilter();
- else psnRentalGameChoices();
+ if(jdrRentalsMounted){jdrGameFirstChoices(jdrRentalScopeGameId,'');jdrGameRentalFilter();}
+ else jdrGameFirstChoices('','');
 }
 function psnLine(parent,tag,content){const e=document.createElement(tag);e.textContent=content;parent.append(e);return e;}
 let psnLibraryView="table";
@@ -2514,7 +2526,7 @@ function psnRender(){
   psnLine(card,"small","📧 "+(account?.email||"Account unavailable"));
   psnLine(card,"small",(r.permanentSaleId?"👑 Converted to Permanent":r.status==="returned"?"🟢 Returned":jdr93Overdue(r)?"🔴 Overdue":"🔴 Currently Rented")+" • Start: "+jdr93Label(r.startDate,r.startAt)+" • Return: "+jdr93Label(r.returnDate,r.returnAt));
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit Renter";
-  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
+  edit.onclick=()=>{ $("psnRentalEditId").value=r.id;jdrGameFirstPrefill(r.gameId,r.accountId);$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth",block:"center"});};
   if(r.permanentSaleId){psnLine(card,"small","Permanent sale ID: "+r.permanentSaleId+" • Original rental retained");}else card.append(edit);
   if(r.status==='rented'){
    psnLine(card,'small','Plan: '+(jdrSwapLabels[r.rentalPlan]||'Not configured')+' • Recorded swaps: '+(r.swapCount||0));
@@ -2567,13 +2579,13 @@ $("rentalRefresh").onclick=psnLoad;
 $("closePsnPanel").onclick=()=>closeModal("psnManagementModal");
 $("psnAccountClear").onclick=psnClearAccount;
 $("psnRentalClear").onclick=psnClearRental;
-$("psnRentalAccount").onchange=()=>{
- psnRentalGameChoices();
- if(jdrRentalsMounted && selectedGameId){
-  const account=psnAccounts.find(a=>a.id===$("psnRentalAccount").value);
-  if((account?.gameIds||[]).includes(selectedGameId))$("psnRentalGame").value=selectedGameId;
- }
+$("psnRentalGame").onchange=()=>{
+ // Clear the old account when a different game is picked, even if it also owns that game.
+ jdrGameFirstAccounts('');
+ jdrGameFirstClearVoucherCheck();
 };
+$("psnRentalAccount").onchange=jdrGameFirstClearVoucherCheck;
+$("psnRentalSlot").addEventListener('change',jdrGameFirstClearVoucherCheck);
 $("psnSearch").oninput=psnRender;
 $("psnSearchMode").onchange=()=>{
  const byGame=$("psnSearchMode").value==="game";
@@ -2904,7 +2916,7 @@ function renderPsnExpiryAlerts(){
   const title=document.createElement("strong");title.textContent=(days<0?"🚨 OVERDUE "+Math.abs(days)+" day(s)":days===0?"🔴 RETURN TODAY":days===1?"🟠 RETURN TOMORROW":"🟡 EXPIRING IN "+days+" DAYS")+" — "+(gameCache.has(r.gameId)?psnGameTitle(r.gameId):(r.gameName||"Game not linked"));
   const info=document.createElement("small");info.textContent=`👤 ${r.renterName} • ${psnSlotLabel(r.slot)} • 📧 ${psnAccounts.find(a=>a.id===r.accountId)?.email||"Unknown account"} • 📅 ${r.returnDate}`;
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit / Extend";
-  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;$("psnRentalAccount").value=r.accountId;psnRentalGameChoices();$("psnRentalGame").value=r.gameId;$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
+  edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;jdrGameFirstPrefill(r.gameId,r.accountId);$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
   const returned=document.createElement("button");returned.type="button";returned.textContent="✅ Mark Returned";
   returned.onclick=async()=>{if(!await jdrConfirm("Confirm that the PSN account was actually returned and disabled by "+r.renterName+"?"))return;returned.disabled=true;try{await jdrConfirmPsnReturn(r);await psnLog("Returned",r,"Confirmed by admin from PSN Rental Alert Center");await psnLoad();}catch(err){jdrNotice("Could not mark returned: "+err.message);returned.disabled=false;}};
   row.append(title,info,edit,returned);box.append(row);
@@ -2994,9 +3006,7 @@ function v42ShowRental(r){
   if(jdrRentalsMounted)jdrSwitchManageTab("game");
   openModal("rentalManagementModal");
   $("psnRentalEditId").value=r.id;
-  $("psnRentalAccount").value=r.accountId;
-  psnRentalGameChoices();
-  $("psnRentalGame").value=r.gameId;
+  jdrGameFirstPrefill(r.gameId,r.accountId);
   $("psnRentalSlot").value=r.slot;
   $("psnRenterName").value=r.renterName||"";$('jdr92RentalPhone').value=r.phoneNumber||'';
   $("psnStartDate").value=r.startDate||"";
@@ -3887,7 +3897,7 @@ function jdrFinderRender(){
    if(auth.currentUser?.uid!==ADMIN_UID||jdrFinderLoading||jdrFinderFailed||!jdr10Free(a,s,psnRentals))return;
    if(jdrRentalsMounted)jdrSwitchManageTab('game');
    psnClearRental();$('jdr85Member').value='';openModal('rentalManagementModal');
-   $('psnRentalAccount').value=a.id;psnRentalGameChoices();$('psnRentalGame').value=id;$('psnRentalSlot').value=s;$('psnRentalStatus').value='rented';jdrToggleNewRentalPayment();$('psnRentalForm').scrollIntoView({block:'start'});
+   jdrGameFirstPrefill(id,a.id);$('psnRentalSlot').value=s;$('psnRentalStatus').value='rented';jdrToggleNewRentalPayment();$('psnRentalForm').scrollIntoView({block:'start'});
   };actions.append(b);}row.append(actions);out.append(row);
  }
  if(!count)psnLine(out,'p',owners.length?'No available matching slots.':'No linked PSN accounts.');
