@@ -820,8 +820,9 @@ html{scroll-behavior:smooth}
   <form id="psnRentalForm">
    <input id="psnRentalEditId" type="hidden">
    <label for="jdrSwapPlan">Rental plan</label><select id="jdrSwapPlan"><option value="">Select plan</option><option value="weekly">1 Week</option><option value="fortnight">14 Days</option><option value="single">1 Month Single Game</option><option value="unli">1 Month UNLI SWAP</option></select><small class="psn-muted">Existing plans are retained. Configure legacy rentals here once.</small><div id="jdrLegacyHistory" hidden><label for="jdrLegacyDates">Previous swap dates (YYYY-MM-DD, comma separated)</label><input id="jdrLegacyDates" placeholder="Leave blank if none"></div>
-   <label for="psnRentalAccount">PSN Account *</label><select id="psnRentalAccount" required></select>
-   <label for="psnRentalGame">Game on this account *</label><select id="psnRentalGame" required></select>
+   <label for="psnRentalGame">Game *</label><select id="psnRentalGame" required><option value="">Select game first</option></select>
+   <label for="psnRentalAccount">PSN Account / Email *</label><select id="psnRentalAccount" required disabled aria-describedby="jdrGameFirstHint"><option value="">Choose game first</option></select>
+   <small id="jdrGameFirstHint" class="psn-muted" role="status">Choose a game to see its linked PSN emails.</small>
    <div class="psn-two"><div><label for="psnRentalSlot">Slot *</label><select id="psnRentalSlot"><option value="trophy">🏆 Trophy</option><option value="nonTrophy">🎮 Non-Trophy</option></select></div>
    <div><label for="psnRenterName">Renter name *</label><input id="psnRenterName" required maxlength="100"></div></div>
    <div class="psn-two"><div><label for="psnStartDate">Rental start</label><input id="psnStartDate" type="date"></div><div><label for="psnReturnDate">Expected return *</label><input id="psnReturnDate" type="date" required></div></div>
@@ -1329,7 +1330,7 @@ html{scroll-behavior:smooth}
 <style>
 .jdr102-slot-row{display:flex;gap:6px;flex-wrap:wrap;margin:9px 0}.jdr102-chip{display:inline-flex;align-items:center;padding:5px 9px;border-radius:7px;font-size:11px;font-weight:750;border:1px solid #395575}.jdr102-sold{background:#302719;color:#f4d48e;border-color:#9d793c}.jdr102-free{background:#102c27;color:#99e7c5;border-color:#307e60}.jdr102-busy{background:#31202b;color:#ffc1c8;border-color:#825060}.jdr102-review{background:#332b19;color:#ffde89;border-color:#a78443}.jdr102-recovery{border:1px solid #3c526d;border-radius:10px;margin-top:12px;background:#0c192d;padding:10px}.jdr102-recovery summary{cursor:pointer;font-weight:700;color:#e7c985;padding:6px}.jdr102-fields{display:grid;gap:9px;padding:8px;min-width:0}.jdr102-fields label{display:grid;gap:5px;font-size:12px}.jdr102-fields .jdr10-check{display:flex}.jdr102-fields h4{margin:8px 0 0;color:#e8c77c}.jdr102-fields p{font-size:12px;line-height:1.5}.jdr102-release{background:#683a31!important;border-color:#ab7164!important;color:#ffe5dc!important;font-weight:750;padding:12px}.jdr102-finance{padding:12px;border:1px solid #6b5835;background:#211e19;border-radius:9px;color:#efd095;font-size:13px}
 </style>
-<script type="module" src="admin.js?v=10.10-vouchers"></script>
+<script type="module" src="admin.js?v=10.10.2-game-first"></script>
 <div class="evidence-lightbox" id="evidenceLightbox" role="dialog" aria-modal="true" aria-label="Private screenshot viewer"><button type="button" id="evidenceLightboxClose">✕ Close screenshot</button><img id="evidenceLightboxImage" alt="Private evidence screenshot"></div>
 <div id="v42RentalModal" class="v42-modal" role="dialog" aria-modal="true" aria-label="Rental details" hidden>
   <div class="v42-dialog">
