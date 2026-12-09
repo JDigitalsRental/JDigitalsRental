@@ -2397,6 +2397,7 @@ function jdrGameFirstChoices(gameId=$('psnRentalGame').value, accountId=$('psnRe
  // Keep scoped game selectable for form validation, but offer only that game.
  game.disabled=false;
  jdrGameFirstAccounts(accountId);
+ jdr111Refresh();
 }
 function jdrGameFirstAccounts(accountId=$('psnRentalAccount').value){
  const gameId=$('psnRentalGame').value, select=$('psnRentalAccount');
@@ -2416,6 +2417,7 @@ function jdrGameFirstPrefill(gameId,accountId){jdrGameFirstChoices(gameId,accoun
 function jdrGameFirstClearVoucherCheck(){
  if($('jdr110AdminResult'))$('jdr110AdminResult').textContent='';
  if($('jdr110AdminNoStack'))$('jdr110AdminNoStack').checked=false;
+ jdr111Invalidate();jdr111Refresh();
 }
 function psnClearAccount(){
  $("psnAccountForm").reset();$("psnAccountEditId").value="";
@@ -2739,6 +2741,7 @@ function jdrToggleNewRentalPayment(){
  $("jdrNewRentalPaymentBox").style.display=fresh?"grid":"none";
  $("jdrNewRentalHelp").style.display=fresh?"block":"none";
  if($("jdr110AdminBox"))$("jdr110AdminBox").hidden=!fresh;
+ jdr111Refresh();
  jdr94Paint(existing,editId);
  $("psnRentalSave").textContent=fresh?"💳 Confirm Payment & Save Rental":"💾 Update Assignment";
 }
@@ -2787,8 +2790,9 @@ $("psnRentalForm").onsubmit=async e=>{
    if(!jdrSwapLabels[plan])throw Error('Select the rental plan.');
    Object.assign(data,{rentalPlan:plan,swapCount:0,swapDates:[]});
    if(status!=="rented")throw Error("New paid rental must be Currently Rented. Use edit to mark returned later.");
-   const amount=Number($("jdrNewRentalAmount").value);
-   if(!Number.isFinite(amount)||amount<=0||amount>100000000||Math.round(amount*100)!==amount*100)throw Error("Enter the actual confirmed payment (up to 2 decimals).");
+   jdr111Refresh();
+   const priceSelection=jdr111SaveSelection();
+   const amount=priceSelection.net/100;
    const voucherCode=$('jdr110AdminCode')?.value.trim()||'', voucherGross=Number($('jdr110AdminGross')?.value||0);
    if(voucherCode&&(!data.memberUid||!/^JDR-[A-Za-z0-9]{20}$/.test(voucherCode)||!$('jdr110AdminNoStack').checked||!Number.isFinite(voucherGross)||voucherGross<=amount||!Number.isSafeInteger(Math.round(voucherGross*100))))throw Error('Select the correct linked member, enter the voucher and original price, and verify payment/no stacking.');
    const deposit=jdr94Amount();
@@ -2808,6 +2812,8 @@ $("psnRentalForm").onsubmit=async e=>{
    await runTransaction(db,async tx=>{
     const [gameSnap,financeSnap,...rest]=await Promise.all([tx.get(gameRef),tx.get(financeRef),...otherRefs.map(r=>tx.get(r)),...ownerRefs.map(r=>tx.get(r))]);
     await jdr91MemberGuard(tx,data.memberUid);
+    if(!gameSnap.exists())throw Error('Game was removed. No payment recorded.');
+    if(!priceSelection.manual&&jdr111CatalogCents(gameSnap.data(),plan,slot)!==priceSelection.gross)throw Error('Game price changed. Nothing saved. Refresh Game Management and review the payment.');
     let voucherPatch={};
     if(voucherCode){
      const vr=doc(db,'memberRewardVouchers',data.memberUid),vs=await tx.get(vr),v=vs.data();
@@ -3862,7 +3868,7 @@ function jdr94Paint(r,id){
  $('jdrNewRentalHelp').after(box);$('jdr94Deposit').addEventListener('input',()=>jdr94Paint(null,''));$('jdrNewRentalAmount').addEventListener('input',()=>{if(!$('psnRentalEditId').value)jdr94Paint(null,'');});
  $('psnRentalForm').addEventListener('reset',()=>setTimeout(()=>{box.dataset.rentalId='reset';jdr94Paint(null,$('psnRentalEditId').value);},0));}
  const input=$('jdr94Deposit'),fresh=!id,changed=box.dataset.rentalId!==id;box.dataset.rentalId=id;
- if(fresh){if(changed)input.value='100';input.readOnly=false;const n=Number(input.value),fee=Number($('jdrNewRentalAmount').value);$('jdr94Status').textContent=n>0?'🟡 Held upon save':'⚪ No Deposit';$('jdr94Total').textContent='Total payment received: ₱'+(Math.max(0,fee||0)+Math.max(0,n||0)).toFixed(2);$('jdr94History').textContent='';$('jdr94Actions').replaceChildren();return;}
+ if(fresh){if(changed)input.value='100';input.readOnly=false;const n=Number(input.value),fee=Number($('jdrNewRentalAmount').value);$('jdr94Status').textContent=n>0?'🟡 Held upon save':'⚪ No Deposit';$('jdr94Total').textContent=$('jdrNewRentalAmount').value===''?'Total to collect: waiting for rental price / voucher check':'Total to collect (confirm received on Save): ₱'+(Math.max(0,fee||0)+Math.max(0,n||0)).toFixed(2);$('jdr94History').textContent='';$('jdr94Actions').replaceChildren();return;}
  input.readOnly=true;input.value=r?.depositAmount??'';const status=r?.depositStatus||'legacy';$('jdr94Status').textContent=({held:'🟡 Held',refunded:'🟢 Refunded',forfeited:'🔴 Forfeited',none:'⚪ No Deposit',legacy:'Not recorded'})[status]||'Unknown';$('jdr94Total').textContent='Refundable balance: ₱'+(status==='held'?Number(r.depositAmount).toFixed(2):'0.00');const stamp=x=>x?.toDate?.()?.toLocaleString('en-PH',{timeZone:'Asia/Manila'})||'';$('jdr94History').textContent=[r?.depositReceivedAt?'Received: '+stamp(r.depositReceivedAt):'',r?.depositSettledAt?'Settled: '+stamp(r.depositSettledAt):'',r?.depositReason||''].filter(Boolean).join(' • ');
  const actions=$('jdr94Actions');actions.replaceChildren();if(status==='held'&&r){for(const [label,kind] of [['Refund Deposit','refunded'],['Forfeit Deposit','forfeited']]){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>jdr94Settle(r,kind,b);actions.append(b);}}
 }
@@ -4109,11 +4115,83 @@ async function jdr110AdminVoucher(uid){
  jdrNotice('Unused voucher closed; points restored.');return true;
 }
 
+// V10.10.3 — automatic new-rental pricing. No additional Firestore reads.
+// State is initialized after existing module setup; early calls safely return.
+var jdr111State={context:null,key:null,verified:null,seq:0};
+function jdr111Cents(raw){
+ if(raw===null||raw===undefined||String(raw).trim()==='')return null;
+ const n=Number(raw),c=Math.round(n*100);
+ return Number.isFinite(n)&&n>0&&n<=100000000&&Math.abs(n*100-c)<1e-5?c:null;
+}
+function jdr111CatalogCents(game,plan,slot){
+ if(!game||!['trophy','nonTrophy'].includes(slot))return null;
+ const prefix={weekly:'weekly',fortnight:'twoWeeks',single:'singleMonthly',unli:'monthly'}[plan];
+ if(!prefix)return null;
+ // Match JDigitalsRental customer pricing, including its shared fixed UNLI rate.
+ if(plan==='unli')return 85000;
+ const suffix=slot==='trophy'?'Trophy':'NonTrophy';
+ const prices=getPrices(game);
+ if(plan==='weekly'&&slot==='trophy'&&game.weeklyTrophy==null&&!(Number(game.weekly)>0))return 35000;
+ return jdr111Cents(prices[prefix+suffix]);
+}
+function jdr111Peso(c){return c===null?'—':'₱'+(c/100).toFixed(2);}
+function jdr111Invalidate(){
+ if(!jdr111State)return;
+ jdr111State.verified=null;jdr111State.seq++;
+ $('jdr110AdminNoStack').checked=false;
+ $('jdr110AdminResult').textContent='';
+}
+function jdr111Refresh(){
+ if(!jdr111State||!$('jdr111PriceBox'))return;
+ const box=$('jdr111PriceBox'),manual=$('jdr111Manual'),grossInput=$('jdr110AdminGross'),amount=$('jdrNewRentalAmount'),summary=$('jdr111PriceSummary');
+ const edit=$('psnRentalEditId').value, game=$('psnRentalGame').value,plan=$('jdrSwapPlan').value,slot=$('psnRentalSlot').value,account=$('psnRentalAccount').value,uid=$('jdr85Member')?.value||'',code=$('jdr110AdminCode').value.trim();
+ box.hidden=!!edit;
+ const context=JSON.stringify([edit,game,plan,slot]);
+ if(context!==jdr111State.context){jdr111State.context=context;manual.checked=false;jdr111Invalidate();}
+ if(edit){grossInput.value='';amount.value='';return;}
+ const catalog=jdr111CatalogCents(gameCache.get(game),plan,slot);
+ grossInput.readOnly=!manual.checked;
+ if(!manual.checked)grossInput.value=catalog===null?'':(catalog/100).toFixed(2);
+ const gross=game&&plan&&slot?jdr111Cents(grossInput.value):null;
+ const key=JSON.stringify([context,account,uid,code,manual.checked,gross]);
+ if(key!==jdr111State.key){jdr111State.key=key;jdr111Invalidate();}
+ let discount=0,net=gross;
+ if(code){
+  const v=jdr111State.verified;
+  if(v&&Date.now()>=v.expires){jdr111Invalidate();$('jdr110AdminResult').textContent='Voucher expired — remove it or restore points in My Account.';}
+  if(jdr111State.verified?.key===key&&gross>jdr111State.verified.discount){discount=jdr111State.verified.discount;net=gross-discount;}
+  else net=null;
+ }
+ amount.value=net===null?'':(net/100).toFixed(2);
+ summary.textContent=gross===null?'Choose a game, plan and slot with a valid price.':`Original: ${jdr111Peso(gross)}  ·  Voucher: ${code&&net===null?'pending verification':jdr111Peso(discount)}\nRental amount due: ${jdr111Peso(net)} (deposit separate)`;
+ if($('jdr94Box'))jdr94Paint(null,'');
+ return {key,gross,net,manual:manual.checked,uid,code};
+}
+function jdr111SaveSelection(){
+ const p=jdr111Refresh();
+ if(!p||p.gross===null||p.net===null||p.net<=0)throw Error('Select a valid rental price. Check or remove any entered voucher before saving.');
+ if(p.code&&jdr111State.verified?.key!==p.key)throw Error('Check the voucher again.');
+ return p;
+}
 // Preview only; final use is revalidated in the existing atomic rental transaction.
-$('jdr110AdminCheck')?.addEventListener('click',async()=>{
- const b=$('jdr110AdminCheck'),out=$('jdr110AdminResult'),uid=$('jdr85Member').value,code=$('jdr110AdminCode').value.trim(),gross=Number($('jdr110AdminGross').value);
+$('jdr110AdminCheck').addEventListener('click',async()=>{
+ const b=$('jdr110AdminCheck'),out=$('jdr110AdminResult');
  if(auth.currentUser?.uid!==ADMIN_UID||b.disabled)return;
- if(!uid||!/^JDR-[A-Za-z0-9]{20}$/.test(code)||!Number.isFinite(gross)||gross<=0){out.textContent='Select a linked member, enter the code and original agreed price.';return;}
- b.disabled=true;out.textContent='Checking…';try{const [v,m]=await Promise.all([getDocFromServer(doc(db,'memberRewardVouchers',uid)),getDocFromServer(doc(db,'memberRewards',uid))]);if($('jdr85Member').value!==uid||$('jdr110AdminCode').value.trim()!==code||Number($('jdr110AdminGross').value)!==gross){out.textContent='Selection changed — check again.';return;}const x=v.data();if(m.data()?.status!=='active'||!x||x.uid!==uid||x.code!==code||x.status!=='active'||!x.createdAt?.toMillis||Date.now()>=x.createdAt.toMillis()+30*86400000||![100,200,400,800].includes(x.cost)||gross<=x.cost/4)throw Error('Voucher not eligible for this rental.');out.textContent=`Valid when checked: ₱${x.cost/4} discount. Rental fee after discount: ₱${(gross-x.cost/4).toFixed(2)}. Deposit separate. Verify no other discount and actual payment; checked again on Save.`;}catch(e){out.textContent=e.message;}finally{b.disabled=false;}
+ jdr111Invalidate();const p=jdr111Refresh();
+ if(!p||!p.uid||!/^JDR-[A-Za-z0-9]{20}$/.test(p.code)||p.gross===null){out.textContent='Select a game, plan, slot and linked member; enter a valid voucher code.';return;}
+ const {uid,code,gross,key}=p,seq=jdr111State.seq;
+ b.disabled=true;out.textContent='Checking…';
+ try{
+  const [v,m]=await Promise.all([getDocFromServer(doc(db,'memberRewardVouchers',uid)),getDocFromServer(doc(db,'memberRewards',uid))]);
+  if(jdr111Refresh()?.key!==key||jdr111State.seq!==seq){out.textContent='Selection changed — check again.';return;}
+  const x=v.data(),expires=x?.createdAt?.toMillis?.()+30*86400000;
+  if(m.data()?.status!=='active'||!x||x.uid!==uid||x.code!==code||x.status!=='active'||!Number.isFinite(expires)||Date.now()>=expires||![100,200,400,800].includes(x.cost)||gross<=x.cost*25)throw Error('Voucher not eligible for this rental.');
+  jdr111State.verified={key,discount:x.cost*25,expires};
+  jdr111Refresh();out.textContent=`Valid when checked: ₱${x.cost/4} discount. Rental fee after discount: ${jdr111Peso(gross-x.cost*25)}. Confirm actual receipt before Save.`;
+ }catch(e){if(jdr111State.seq===seq){jdr111Invalidate();jdr111Refresh();out.textContent=e.message;}}finally{b.disabled=false;}
 });
-for(const id of ['jdr85Member','jdr110AdminCode','jdr110AdminGross'])$(id)?.addEventListener('input',()=>{if($('jdr110AdminResult'))$('jdr110AdminResult').textContent='';if($('jdr110AdminNoStack'))$('jdr110AdminNoStack').checked=false;});
+for(const id of ['jdr85Member','jdr110AdminCode','jdr110AdminGross','jdr111Manual','jdrSwapPlan','psnRentalGame','psnRentalAccount','psnRentalSlot']){
+ for(const event of ['input','change'])$(id)?.addEventListener(event,()=>jdr111Refresh());
+}
+$('psnRentalForm').addEventListener('reset',()=>{jdr111Invalidate();jdr111State.context=null;setTimeout(jdr111Refresh,0);});
+jdr111Refresh();
