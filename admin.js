@@ -3640,8 +3640,16 @@ async function jdr120Delete(m){
  const ledger=(u,id)=>doc(db,'memberPointsHistory',u,'records',id);
  const base={points:0,lifetimePoints:0,completedRentals:0,status:'active',rank:'Bronze Gamer'};
  async function load(){guard();const [a,b]=await Promise.all([getDocs(collection(db,'members')),getDocs(collection(db,'memberRewards'))]);members=a.docs.map(d=>({...d.data(),uid:d.id}));rewards=new Map(b.docs.map(d=>[d.id,d.data()]));render();await redemptionQueue84();}
- async function action(fn){if(busy)return;busy=true;msg.textContent='Working…';try{guard();await fn();msg.textContent='Saved / completed.';}catch(e){msg.textContent=e.message;}finally{busy=false;}}
- function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;if(label==='Delete member')b.className='jdr120-delete';b.onclick=()=>action(fn);parent.append(b);}
+ async function action(fn,button=null,label='Member action'){
+  if(busy){if(button)jdrNotice('Another member action is in progress. Please try again when it finishes.','Please wait','info');return;}
+  busy=true;msg.textContent='Working…';
+  const original=button?.textContent;
+  if(button){button.disabled=true;button.textContent='Checking…';}
+  try{guard();await fn();msg.textContent='Action finished.';}
+  catch(e){const message=e?.message||String(e);msg.textContent=message;jdrNotice(message,label==='Archive member'||label==='Delete member'?'Member action blocked':'Action failed','error');}
+  finally{busy=false;if(button){button.disabled=false;button.textContent=original;}}
+ }
+ function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;if(label==='Delete member')b.className='jdr120-delete';b.onclick=()=>action(fn,b,label);parent.append(b);}
  async function change(u,kind,delta,reason,status){const id=doc(collection(db,'memberPointsHistory',u,'records')).id;await runTransaction(db,async tx=>{const s=await tx.get(ref(u));if(kind==='redeem'){const [pending,voucher]=await Promise.all([tx.get(doc(db,'memberRedemptionRequests',u)),tx.get(doc(db,'memberRewardVouchers',u))]);if(pending.exists()&&pending.data().status==='pending')throw Error('Process the pending redemption request instead.');if(voucher.data()?.status==='active')throw Error('Use the member’s current voucher instead.');}const r=s.exists()?s.data():base;if(r.archived||r.deletionPending)throw Error('Member archived or pending deletion. Refresh first.');if(kind==='activate'&&s.exists())throw Error('Already activated.');if(kind!=='activate'&&!s.exists())throw Error('Activate membership first.');if(kind==='redeem'&&r.status!=='active')throw Error('Membership is not active.');const points=Number(r.points||0)+delta,lifetime=Number(r.lifetimePoints||0)+(delta>0?delta:0);if(!Number.isSafeInteger(points)||points<0||!Number.isSafeInteger(lifetime))throw Error('Invalid or insufficient points.');tx.set(ref(u),{...r,points,lifetimePoints:lifetime,rank:rank(lifetime),status:status||r.status,updatedAt:serverTimestamp()});tx.set(ledger(u,id),{kind,delta,reason,createdAt:serverTimestamp(),actor:ADMIN_UID});if(status){tx.set(doc(db,'customerSafety','member_'+u),{customerName:members.find(m=>m.uid===u).fullName,normalizedName:normalizeCustomerName(members.find(m=>m.uid===u).fullName),memberUid:u,status:status==='blacklisted'||status==='suspended'?'blacklisted':status==='warning'?'warning':'good',reason,updatedAt:serverTimestamp()},{merge:true});}});await load();}
  async function chooseRental(u,returnedOnly=false){
  const snap=await getDocs(collection(db,'psnRentals'));
