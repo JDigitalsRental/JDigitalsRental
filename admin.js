@@ -2539,8 +2539,8 @@ function psnRender(){
    returned.onclick=async()=>{
     returned.disabled=true;
     try{
-     if(!await jdrConfirm('Confirm return of '+(r.renterName||'this renter')+' / '+psnGameTitle(r.gameId)+'?\n\nVerify console sharing is disabled and account access is secured. Eligible rewards will be credited once.'))return;
-     await jdrConfirmPsnReturn(r);
+     if(!await jdrConfirm('Confirm return of '+(r.renterName||'this renter')+' / '+psnGameTitle(r.gameId)+'?\n\nVerify console sharing is disabled and account access is secured. Eligible rewards and any approved late penalty will be recorded once.'))return;
+     if(!await jdrConfirmPsnReturn(r)){returned.disabled=false;return;}
      try{await psnLog('Returned',r,'Confirmed by admin from Rental Management');}
      catch(error){console.error('Return history log failed:',error);jdrNotice('Return saved, but activity history could not be logged: '+error.message);}
      await psnLoad();
@@ -2788,7 +2788,7 @@ $("psnRentalForm").onsubmit=async e=>{
   }else{
    const plan=$('jdrSwapPlan').value;
    if(!jdrSwapLabels[plan])throw Error('Select the rental plan.');
-   Object.assign(data,{rentalPlan:plan,swapCount:0,swapDates:[]});
+   Object.assign(data,{rentalPlan:plan,swapCount:0,swapDates:[],latePenaltyPolicy:"hourly10-v1"});
    if(status!=="rented")throw Error("New paid rental must be Currently Rented. Use edit to mark returned later.");
    jdr111Refresh();
    const priceSelection=jdr111SaveSelection();
@@ -2895,10 +2895,13 @@ async function jdrRefreshPublicSlotsForGame(gameId){
 async function jdrConfirmPsnReturn(rental){
  const rr=doc(db,"psnRentals",rental.id);
  const current=await getDoc(rr);if(!current.exists()||jdr90RentalFingerprint(current.data())!==jdr90RentalFingerprint(rental))throw Error("Rental changed since display. Refresh before confirming return.");
- const result=await jdr85Complete(rental.id,true,undefined,jdr90RentalFingerprint(rental));
+ const decision=await jdr120ReturnReview(current.data());
+ if(!decision)return false;
+ const result=await jdr85Complete(rental.id,true,undefined,jdr90RentalFingerprint(rental),decision);
  if(result)jdrNotice(result);
  try{await jdrRefreshPublicSlotsForGame(rental.gameId);}
  catch(err){console.error("Public availability sync failed:",err);jdrNotice("Return saved, but customer availability could not be refreshed. Please refresh and check Game Management: "+err.message);}
+ return true;
 }
 // Reconcile admin game slot updates with existing renter assignments.
 // Does NOT invent renter identities or mark public slots rented from waiting-list requests.
@@ -2925,7 +2928,7 @@ function renderPsnExpiryAlerts(){
   const edit=document.createElement("button");edit.type="button";edit.textContent="✏️ Edit / Extend";
   edit.onclick=()=>{openModal("rentalManagementModal");$("psnRentalEditId").value=r.id;jdrGameFirstPrefill(r.gameId,r.accountId);$("psnRentalSlot").value=r.slot;$("psnRenterName").value=r.renterName;$('jdr92RentalPhone').value=r.phoneNumber||'';$("psnStartDate").value=r.startDate||"";$("psnReturnDate").value=r.returnDate||"";jdr93Prefill(r);$("psnRentalStatus").value=r.status;$("psnRentalSave").textContent="💾 Update Assignment";$("psnRentalForm").scrollIntoView({behavior:"smooth"});};
   const returned=document.createElement("button");returned.type="button";returned.textContent="✅ Mark Returned";
-  returned.onclick=async()=>{if(!await jdrConfirm("Confirm that the PSN account was actually returned and disabled by "+r.renterName+"?"))return;returned.disabled=true;try{await jdrConfirmPsnReturn(r);await psnLog("Returned",r,"Confirmed by admin from PSN Rental Alert Center");await psnLoad();}catch(err){jdrNotice("Could not mark returned: "+err.message);returned.disabled=false;}};
+  returned.onclick=async()=>{if(!await jdrConfirm("Confirm that the PSN account was actually returned and disabled by "+r.renterName+"?"))return;returned.disabled=true;try{if(!await jdrConfirmPsnReturn(r)){returned.disabled=false;return;}await psnLog("Returned",r,"Confirmed by admin from PSN Rental Alert Center");await psnLoad();}catch(err){jdrNotice("Could not mark returned: "+err.message);returned.disabled=false;}};
   row.append(title,info,edit,returned);box.append(row);
  }
 }
@@ -3027,7 +3030,7 @@ function v42ShowRental(r){
   if(!await jdrConfirm("Confirm that "+(r.renterName||"this renter")+" has returned the PSN account and disabled console sharing? This will mark this rental as returned."))return;
   returned.disabled=true;edit.disabled=true;
   try{
-   await jdrConfirmPsnReturn(r);
+   if(!await jdrConfirmPsnReturn(r)){returned.disabled=false;edit.disabled=false;return;}
    await psnLog("Returned",r,"Confirmed by admin from Rental Calendar");
    modal.hidden=true;
    await psnLoad();
@@ -3504,7 +3507,13 @@ function jdr109RewardEstimate(reward,r){
 function jdr109MemberProfile(card,member,heading,manage,reward){
  const uid=member.uid;
  const toggle=document.createElement('button');toggle.type='button';toggle.className='jdr109-member-toggle';
- toggle.textContent='▸ '+(member.fullName||'Member');toggle.setAttribute('aria-expanded','false');heading.replaceWith(toggle);
+ const name=member.fullName||'Member', initials=name.trim().split(/\s+/).slice(0,2).map(s=>s[0]?.toUpperCase()||'').join('')||'M';
+ const avatar=psnLine(toggle,'span',initials);avatar.className='jdr120-avatar';avatar.dataset.rank=String(reward?.rank||'Bronze').split(' ')[0];
+ const identity=psnLine(toggle,'span','');identity.className='jdr120-identity';psnLine(identity,'strong',name);psnLine(identity,'small',(reward?.rank||'Pending')+' · '+(reward?.archived?'Archived':reward?.status||'Pending'));
+ const pts=psnLine(toggle,'span','');pts.className='jdr120-points';psnLine(pts,'strong',String(reward?.points??'—'));psnLine(pts,'small','points');const arrow=psnLine(toggle,'span','▾');arrow.className='jdr120-chevron';
+ toggle.setAttribute('aria-expanded','false');heading.replaceWith(toggle);card.classList.add('jdr120-member');
+ const meta=document.createElement('div');meta.className='jdr120-meta';meta.hidden=true;
+ for(const n of [...card.children])if(n!==toggle&&n!==manage)meta.append(n);toggle.after(meta);manage.hidden=true;
  const panel=document.createElement('section');panel.className='jdr109-profile';panel.hidden=true;manage.before(panel);
  let serial=0;
  function format(date,exact){const t=Date.parse(exact||'');return Number.isFinite(t)?new Date(t).toLocaleString('en-PH',{timeZone:'Asia/Manila',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'})+' PHT':(date||'Not recorded')+(date?' · Time not recorded':'');}
@@ -3558,16 +3567,68 @@ function jdr109MemberProfile(card,member,heading,manage,reward){
    const old=rows.filter(r=>!active.includes(r)).sort((a,b)=>String(b.returnDate||'').localeCompare(String(a.returnDate||'')));const history=document.createElement('details');history.className='jdr109-history';panel.append(history);psnLine(history,'summary','Rental history ('+old.length+')');if(!old.length)psnLine(history,'p','No previous linked rentals.');for(const r of old)rentalRow(history,r,false);
   }catch(e){if(ticket!==serial||!panel.isConnected||panel.hidden||auth.currentUser?.uid!==ADMIN_UID)return;note.textContent='Unable to load rental profile: '+e.message;const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>load(true);panel.append(retry);}
  }
- toggle.onclick=()=>{if(auth.currentUser?.uid!==ADMIN_UID)return;panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));toggle.textContent=(panel.hidden?'▸ ':'▾ ')+(member.fullName||'Member');if(!panel.hidden)load();else{serial++;panel.replaceChildren();}};
+ function close(){panel.hidden=true;meta.hidden=true;manage.hidden=true;manage.open=false;toggle.setAttribute('aria-expanded','false');serial++;panel.replaceChildren();card.querySelector('.jdr902-history')?.remove();}
+ card.jdr120Close=close;
+ toggle.onclick=()=>{if(auth.currentUser?.uid!==ADMIN_UID)return;if(!panel.hidden){close();return;}for(const c of card.parentElement.querySelectorAll('.jdr120-member'))if(c!==card)c.jdr120Close?.();panel.hidden=false;meta.hidden=false;manage.hidden=false;toggle.setAttribute('aria-expanded','true');load();};
+}
+
+
+/* V10.12 — compact directory, guarded archive and unused profile deletion. */
+function jdr120Stats(el,members,rewards){
+ el.replaceChildren();const active=members.filter(m=>rewards.get(m.uid)?.status==='active'&&!rewards.get(m.uid)?.archived).length, archived=members.filter(m=>rewards.get(m.uid)?.archived).length;
+ for(const [label,n] of [['Members',members.length],['Active',active],['Points',[...rewards.values()].reduce((s,r)=>s+Number(r.points||0),0)],['Archived',archived]]){const tile=psnLine(el,'span','');psnLine(tile,'strong',String(n));psnLine(tile,'small',label);}
+}
+function jdr120Guard(){if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');}
+async function jdr120HasActive(uid){const snap=await getDocsFromServer(query(collection(db,'psnRentals'),where('memberUid','==',uid)));return snap.docs.some(d=>d.data().status==='rented'&&!d.data().permanentSaleId);}
+async function jdr120Archive(m,archive){
+ jdr120Guard();const uid=m.uid,ref=doc(db,'memberRewards',uid);
+ if(archive&&await jdr120HasActive(uid))throw Error('Active linked rental: complete the return before archiving.');
+ const reason=await jdr902Form(archive?'Archive member':'Restore member',m.fullName||'Member',[{key:'reason',label:'Reason',type:'textarea'}],v=>{if(!v.reason.trim()||v.reason.trim().length>300)throw Error('Enter a reason (up to 300 characters).');return v.reason.trim();},archive?'Archive member':'Restore member');if(!reason)return;
+ if(!await jdrConfirm(archive?'Archive this membership? Rewards and new linked rentals will be blocked; existing history and vouchers are retained.':'Restore this membership to its previous status? Existing safety restrictions remain.'))return;
+ if(archive&&await jdr120HasActive(uid))throw Error('Active linked rental: complete the return first.');
+ await runTransaction(db,async tx=>{const s=await tx.get(ref);if(!s.exists())throw Error('Membership not activated.');const r=s.data();if(r.deletionPending)throw Error('Deletion review pending; resolve first.');if(archive){if(r.archived)throw Error('Already archived.');tx.update(ref,{archived:true,archivedPreviousStatus:r.status,archiveReason:reason,archivedAt:serverTimestamp(),status:'suspended',updatedAt:serverTimestamp()});}else{if(!r.archived||!['active','warning','suspended','blacklisted'].includes(r.archivedPreviousStatus))throw Error('Archive record needs review.');tx.update(ref,{archived:false,status:r.archivedPreviousStatus,restoreReason:reason,restoredAt:serverTimestamp(),updatedAt:serverTimestamp()});}});
+ jdrNotice(archive?'Member archived. Records preserved.':'Member restored.','Membership updated','success');
+}
+// Conservative checks: even zero-balance users with history are not eligible for deletion.
+async function jdr120DeleteCheck(uid){
+ const direct=['memberRewardVouchers','memberRedemptionRequests','memberVouchers','memberRentalHistory','memberPointsHistory'].map(c=>doc(db,c,uid));direct.push(doc(db,'customerSafety','member_'+uid));
+ const checks=[query(collection(db,'psnRentals'),where('memberUid','==',uid),limit(1)),query(collection(db,'vipCampaignClaims'),where('memberUid','==',uid),limit(1)),query(collection(db,'memberViolations'),where('memberUid','==',uid),limit(1)),query(collection(db,'memberViolations'),where('uid','==',uid),limit(1)),query(collection(db,'psnRentalHistory'),where('memberUid','==',uid),limit(1)),query(collection(db,'customerSafety'),where('memberUid','==',uid),limit(1)),...['memberVouchers','memberRentalHistory','memberPointsHistory','memberRewardVoucherHistory'].map(c=>query(collection(db,c,uid,'records'),limit(1)))];
+ const results=await Promise.all([...direct.map(ref=>getDocFromServer(ref)),...checks.map(q=>getDocsFromServer(q))]);
+ if(results.some((s,i)=>i<direct.length?s.exists():!s.empty))throw Error('Member has linked rentals, rewards, vouchers or safety/history records. Archive instead.');
+}
+function jdr120Unused(r){return !r||(r.points===0&&r.lifetimePoints===0&&r.completedRentals===0&&['active','suspended'].includes(r.status)&&!r.birthdayVerifiedAt&&!r.verifiedBirthday&&!r.rewardBlockedAtReturn);}
+async function jdr120RecoverDelete(uid){
+ jdr120Guard();if(!await jdrConfirm('Recover this membership from an interrupted deletion? Only do this if no other administrator is currently deleting this member. No history will be removed.'))return;
+ const pr=doc(db,'members',uid),rr=doc(db,'memberRewards',uid),tomb=doc(db,'memberDeletedProfiles',uid);
+ await runTransaction(db,async tx=>{const [a,b,c]=await Promise.all([tx.get(pr),tx.get(rr),tx.get(tomb)]);const r=b.data();if(!a.exists()||c.exists()||!r?.deletionPending||!jdr120Unused(r))throw Error('Profile needs manual review.');if(r.deletionHadReward===false)tx.delete(rr);else if(r.deletionHadReward===true&&['active','suspended'].includes(r.deletionPreviousStatus))tx.update(rr,{status:r.deletionPreviousStatus,deletionPending:false,updatedAt:serverTimestamp()});else throw Error('Previous membership status unknown; manual review required.');});
+ jdrNotice('Membership deletion lock cleared.');
+}
+async function jdr120Delete(m){
+ jdr120Guard();const uid=m.uid;if(uid===ADMIN_UID)throw Error('Cannot delete the admin membership from this screen.');const pr=doc(db,'members',uid),rr=doc(db,'memberRewards',uid),tomb=doc(db,'memberDeletedProfiles',uid);
+ const [profile,reward]=await Promise.all([getDocFromServer(pr),getDocFromServer(rr)]);if(!profile.exists())throw Error('Member missing. Refresh.');
+ if(!jdr120Unused(reward.data()))throw Error('Member has points, history or a restricted profile. Archive instead.');
+ await jdr120DeleteCheck(uid);
+ const confirm=await jdr902Form('Delete unused member',m.fullName||'Member',[{key:'confirm',label:'Type DELETE to confirm. This removes the Firestore profile, not the Firebase Authentication login.',type:'text'}],v=>{if(v.confirm!=='DELETE')throw Error('Type DELETE exactly.');return true;},'Review deletion');if(!confirm)return;
+ if(!await jdrConfirm('Permanently remove this unused membership profile? Login recreation will be blocked. Existing rental and financial records will never be deleted by this action.'))return;
+ // Freeze eligibility before rechecking collections. Admins must not concurrently edit the same member.
+ const previous=await runTransaction(db,async tx=>{const [a,b,c]=await Promise.all([tx.get(pr),tx.get(rr),tx.get(tomb)]);if(!a.exists()||c.exists()||!jdr120Unused(b.data())||b.data()?.deletionPending)throw Error('Member changed. Refresh.');const prior=b.exists()?b.data():null;if(prior)tx.update(rr,{status:'suspended',deletionPending:true,deletionPreviousStatus:prior.status,deletionHadReward:true,updatedAt:serverTimestamp()});else tx.set(rr,{points:0,lifetimePoints:0,completedRentals:0,rank:'Bronze Gamer',status:'suspended',deletionPending:true,deletionHadReward:false,updatedAt:serverTimestamp()});return prior;});
+ try{
+  await jdr120DeleteCheck(uid);
+  await runTransaction(db,async tx=>{const [a,b,c]=await Promise.all([tx.get(pr),tx.get(rr),tx.get(tomb)]);if(!a.exists()||!b.exists()||c.exists()||b.data().deletionPending!==true||!jdr120Unused(b.data()))throw Error('Member changed; deletion stopped.');tx.set(tomb,{deletedAt:serverTimestamp(),actor:ADMIN_UID});tx.delete(pr);tx.delete(rr);});
+ }catch(e){
+  try{await runTransaction(db,async tx=>{const [a,b,c]=await Promise.all([tx.get(pr),tx.get(rr),tx.get(tomb)]);if(a.exists()&&!c.exists()&&b.data()?.deletionPending===true&&jdr120Unused(b.data())){if(previous)tx.set(rr,{...previous,updatedAt:serverTimestamp()});else tx.delete(rr);}});}catch(restore){throw Error('Deletion stopped. Profile may remain suspended for safety; review before retrying. '+restore.message);}
+  throw e;
+ }
+ jdrNotice('Unused membership profile deleted. Remove its Firebase Authentication user separately if required.','Member deleted','success');
 }
 
 /* V8.2 Members management — on-demand reads, admin-only transactions */
 {
  const host=$('jdrMembersList'), msg=$('jdrMembersMessage');
  let members=[], rewards=new Map(), busy=false, page=0;
- const tools=document.createElement('div');tools.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin:12px 0';host.before(tools);
+ const filterBox=document.createElement('details');filterBox.className='jdr120-filters';psnLine(filterBox,'summary','Filters & sorting');const tools=document.createElement('div');tools.className='jdr120-filter-grid';filterBox.append(tools);host.before(filterBox);
  const select=(values)=>{const e=document.createElement('select');for(const [v,l] of values)e.add(new Option(l,v));tools.append(e);e.onchange=()=>{page=0;render();};return e;};
- const statusFilter=select([['all','All statuses'],['active','Active'],['pending','Pending'],['warning','Warning'],['suspended','Suspended'],['blacklisted','Blacklisted']]);
+ const statusFilter=select([['all','All statuses'],['active','Active'],['pending','Pending'],['warning','Warning'],['suspended','Suspended'],['blacklisted','Blacklisted'],['archived','Archived']]);
  const rankFilter=select([['all','All ranks'],...['Bronze','Silver','Gold','Platinum','Legendary'].map(x=>[x+' Gamer',x])]);
  const sortFilter=select([['name','Alphabetical'],['points','Highest points'],['new','Newest']]);
  const pager=document.createElement('div');pager.style.cssText='display:flex;gap:10px;align-items:center;justify-content:space-between';host.after(pager);
@@ -3580,8 +3641,8 @@ function jdr109MemberProfile(card,member,heading,manage,reward){
  const base={points:0,lifetimePoints:0,completedRentals:0,status:'active',rank:'Bronze Gamer'};
  async function load(){guard();const [a,b]=await Promise.all([getDocs(collection(db,'members')),getDocs(collection(db,'memberRewards'))]);members=a.docs.map(d=>({...d.data(),uid:d.id}));rewards=new Map(b.docs.map(d=>[d.id,d.data()]));render();await redemptionQueue84();}
  async function action(fn){if(busy)return;busy=true;msg.textContent='Working…';try{guard();await fn();msg.textContent='Saved / completed.';}catch(e){msg.textContent=e.message;}finally{busy=false;}}
- function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>action(fn);parent.append(b);}
- async function change(u,kind,delta,reason,status){const id=doc(collection(db,'memberPointsHistory',u,'records')).id;await runTransaction(db,async tx=>{const s=await tx.get(ref(u));if(kind==='redeem'){const [pending,voucher]=await Promise.all([tx.get(doc(db,'memberRedemptionRequests',u)),tx.get(doc(db,'memberRewardVouchers',u))]);if(pending.exists()&&pending.data().status==='pending')throw Error('Process the pending redemption request instead.');if(voucher.data()?.status==='active')throw Error('Use the member’s current voucher instead.');}const r=s.exists()?s.data():base;if(kind==='activate'&&s.exists())throw Error('Already activated.');if(kind!=='activate'&&!s.exists())throw Error('Activate membership first.');if(kind==='redeem'&&r.status!=='active')throw Error('Membership is not active.');const points=Number(r.points||0)+delta,lifetime=Number(r.lifetimePoints||0)+(delta>0?delta:0);if(!Number.isSafeInteger(points)||points<0||!Number.isSafeInteger(lifetime))throw Error('Invalid or insufficient points.');tx.set(ref(u),{...r,points,lifetimePoints:lifetime,rank:rank(lifetime),status:status||r.status,updatedAt:serverTimestamp()});tx.set(ledger(u,id),{kind,delta,reason,createdAt:serverTimestamp(),actor:ADMIN_UID});if(status){tx.set(doc(db,'customerSafety','member_'+u),{customerName:members.find(m=>m.uid===u).fullName,normalizedName:normalizeCustomerName(members.find(m=>m.uid===u).fullName),memberUid:u,status:status==='blacklisted'||status==='suspended'?'blacklisted':status==='warning'?'warning':'good',reason,updatedAt:serverTimestamp()},{merge:true});}});await load();}
+ function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;if(label==='Delete member')b.className='jdr120-delete';b.onclick=()=>action(fn);parent.append(b);}
+ async function change(u,kind,delta,reason,status){const id=doc(collection(db,'memberPointsHistory',u,'records')).id;await runTransaction(db,async tx=>{const s=await tx.get(ref(u));if(kind==='redeem'){const [pending,voucher]=await Promise.all([tx.get(doc(db,'memberRedemptionRequests',u)),tx.get(doc(db,'memberRewardVouchers',u))]);if(pending.exists()&&pending.data().status==='pending')throw Error('Process the pending redemption request instead.');if(voucher.data()?.status==='active')throw Error('Use the member’s current voucher instead.');}const r=s.exists()?s.data():base;if(r.archived||r.deletionPending)throw Error('Member archived or pending deletion. Refresh first.');if(kind==='activate'&&s.exists())throw Error('Already activated.');if(kind!=='activate'&&!s.exists())throw Error('Activate membership first.');if(kind==='redeem'&&r.status!=='active')throw Error('Membership is not active.');const points=Number(r.points||0)+delta,lifetime=Number(r.lifetimePoints||0)+(delta>0?delta:0);if(!Number.isSafeInteger(points)||points<0||!Number.isSafeInteger(lifetime))throw Error('Invalid or insufficient points.');tx.set(ref(u),{...r,points,lifetimePoints:lifetime,rank:rank(lifetime),status:status||r.status,updatedAt:serverTimestamp()});tx.set(ledger(u,id),{kind,delta,reason,createdAt:serverTimestamp(),actor:ADMIN_UID});if(status){tx.set(doc(db,'customerSafety','member_'+u),{customerName:members.find(m=>m.uid===u).fullName,normalizedName:normalizeCustomerName(members.find(m=>m.uid===u).fullName),memberUid:u,status:status==='blacklisted'||status==='suspended'?'blacklisted':status==='warning'?'warning':'good',reason,updatedAt:serverTimestamp()},{merge:true});}});await load();}
  async function chooseRental(u,returnedOnly=false){
  const snap=await getDocs(collection(db,'psnRentals'));
  const rows=snap.docs.map(d=>({id:d.id,...d.data()})).filter(r=>!r.permanentSaleId&&(returnedOnly?r.memberUid===u&&r.status==='returned':!r.memberUid||r.memberUid===u));
@@ -3592,13 +3653,13 @@ function jdr109MemberProfile(card,member,heading,manage,reward){
  }
  async function link(u){const id=await chooseRental(u);if(!id)return;if(id.includes('/'))throw Error('Invalid rental ID.');const rr=doc(db,'psnRentals',id),s=await getDoc(rr);if(!s.exists())throw Error('Rental not found.');const r=s.data();if(!await jdrConfirm('Link '+r.renterName+' / '+psnGameTitle(r.gameId)+' to '+members.find(m=>m.uid===u).email+'? Verify identity first.'))return;await runTransaction(db,async tx=>{const [a,b]=await Promise.all([tx.get(rr),tx.get(ref(u))]);if(!a.exists()||!b.exists())throw Error('Rental or active profile missing.');const x=a.data();if(x.memberUid&&x.memberUid!==u)throw Error('Rental already linked to another member.');if(b.data().status!=='active')throw Error('Member is not active.');tx.update(rr,{memberUid:u});jdr85History(tx,u,id,x);});psnRentals=psnRentals.map(r=>r.id===id?{...r,memberUid:u}:r);}
  async function award(u){const id=await chooseRental(u,true);if(!id)return;if(!await jdrConfirm('Confirm return proof and eligible payments?'))return;const result=await jdr85Complete(id,false,u);await load();if(result)jdrNotice(result);}
- function render(){host.replaceChildren();const q=$('jdrMembersSearch').value.toLowerCase();$('jdrMembersStats').textContent=`Members: ${members.length} | Active: ${[...rewards.values()].filter(r=>r.status==='active').length} | Restricted: ${[...rewards.values()].filter(r=>['blacklisted','suspended'].includes(r.status)).length} | Outstanding points: ${[...rewards.values()].reduce((s,r)=>s+Number(r.points||0),0)}`;const rows=members.filter(m=>{const r=rewards.get(m.uid);return [m.uid,m.fullName,m.email].join(' ').toLowerCase().includes(q)&&(statusFilter.value==='all'||(r?.status||'pending')===statusFilter.value)&&(rankFilter.value==='all'||(r&&rank(Number(r.lifetimePoints||0))===rankFilter.value));}).sort((a,b)=>sortFilter.value==='points'?Number(rewards.get(b.uid)?.points||0)-Number(rewards.get(a.uid)?.points||0):sortFilter.value==='new'?(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0):String(a.fullName||a.email||'').localeCompare(String(b.fullName||b.email||'')));const pages=Math.max(1,Math.ceil(rows.length/10));page=Math.min(page,pages-1);pager.replaceChildren();const nav=(label,step,disabled)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.onclick=()=>{page+=step;render();};pager.append(b);};nav('Previous',-1,page===0);psnLine(pager,'small',`Page ${page+1}/${pages} · ${rows.length} matching`);nav('Next',1,page>=pages-1);for(const m of rows.slice(page*10,page*10+10)){const r=rewards.get(m.uid),card=document.createElement('div');card.className='psn-entry';const memberHeading=psnLine(card,'strong',m.fullName||'Member');psnLine(card,'small',`${m.email} | ${m.uid}`);psnLine(card,'p',r?`${rank(Number(r.lifetimePoints||0))} • ${r.status} • ${r.points} points • ${r.lifetimePoints} lifetime • ${r.completedRentals||0} rewarded rentals`:'Pending activation');if(!r)button(card,'Activate',()=>change(m.uid,'activate',0,'Initial activation'));else{button(card,'Adjust points',async()=>{const v=await jdr902Form('Adjust reward points',`${m.fullName||'Member'} · ${r.points} available · ${r.lifetimePoints} lifetime`,[{key:'delta',label:'Points to add (+) or deduct (−)',type:'number'},{key:'reason',label:'Reason',type:'textarea'}],v=>{const n=Number(v.delta);if(!Number.isSafeInteger(n)||!n||!v.reason.trim()||Number(r.points)+n<0)throw Error('Enter valid points and a reason. Balance cannot be negative.');return {n,reason:v.reason.trim()};},'Review adjustment');if(!v)return;if(await jdrConfirm(`Adjust balance by ${v.n} points? Positive adjustments also increase lifetime points; deductions do not reduce lifetime points.`))await change(m.uid,'adjust',v.n,v.reason);});button(card,'Reward voucher',()=>jdr110AdminVoucher(m.uid));button(card,'Voucher history',()=>jdr114AdminHistory(m.uid));button(card,'Redeem discount',async()=>{const options=[100,200,400,800].filter(n=>n<=Number(r.points)).map(n=>({value:String(n),label:`${n} points — ₱${n/4} discount`}));if(r.status!=='active'||!options.length){jdrNotice('Active membership and at least 100 available points required.');return;}const v=await jdr902Form('Redeem rental discount',`${m.fullName||'Member'} · ${r.points} available points`,[{key:'points',label:'Choose discount',options,value:options[0].value}],v=>Number(v.points),'Review redemption');if(v===null)return;if(await jdrConfirm(`Apply ₱${v/4} discount manually to customer payment?`))await change(m.uid,'redeem',-v,'Discount ₱'+v/4);});button(card,'VIP benefits',()=>jdr87Vip(m.uid));button(card,'Record VIP promo claim',()=>jdr107Claim(m.uid,m.fullName||'Member'));button(card,'Link rental',()=>link(m.uid));button(card,'Credit completed rental',()=>award(m.uid));button(card,'Change status / violation',async()=>{const v=await jdr902Form('Membership status / violation',`${m.fullName||'Member'} · Current status: ${r.status}`,[{key:'status',label:'Membership status',options:['active','warning','suspended','blacklisted'].map(x=>({value:x,label:x[0].toUpperCase()+x.slice(1)})),value:r.status},{key:'reason',label:'Reason / incident',type:'textarea'}],v=>{if(!v.reason.trim())throw Error('Reason required.');return v;},'Review status');if(!v)return;if(await jdrConfirm('Set membership to '+v.status+'?'))await change(m.uid,'status',0,v.reason.trim(),v.status);});button(card,'Points / violation history',async()=>{const snap=await getDocs(query(collection(db,'memberPointsHistory',m.uid,'records'),orderBy('createdAt','desc'),limit(50)));jdr902History(card,snap.docs.map(d=>d.data()));});}const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Manage member';summary.style.cssText='cursor:pointer;padding:10px 0;color:#b7dcff;font-weight:bold';details.append(summary);for(const b of [...card.querySelectorAll('button')])details.append(b);card.append(details);host.append(card);jdr109MemberProfile(card,m,memberHeading,details,r);}}
+ function render(){host.replaceChildren();const q=$('jdrMembersSearch').value.toLowerCase();jdr120Stats($('jdrMembersStats'),members,rewards);const rows=members.filter(m=>{const r=rewards.get(m.uid);return [m.uid,m.fullName,m.email].join(' ').toLowerCase().includes(q)&&(statusFilter.value==='all'?!r?.archived:statusFilter.value==='archived'?!!r?.archived:!r?.archived&&(r?.status||'pending')===statusFilter.value)&&(rankFilter.value==='all'||(r&&rank(Number(r.lifetimePoints||0))===rankFilter.value));}).sort((a,b)=>sortFilter.value==='points'?Number(rewards.get(b.uid)?.points||0)-Number(rewards.get(a.uid)?.points||0):sortFilter.value==='new'?(b.createdAt?.seconds||0)-(a.createdAt?.seconds||0):String(a.fullName||a.email||'').localeCompare(String(b.fullName||b.email||'')));const pages=Math.max(1,Math.ceil(rows.length/10));page=Math.min(page,pages-1);pager.replaceChildren();const nav=(label,step,disabled)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.disabled=disabled;b.onclick=()=>{page+=step;render();};pager.append(b);};nav('Previous',-1,page===0);psnLine(pager,'small',`Page ${page+1}/${pages} · ${rows.length} matching`);nav('Next',1,page>=pages-1);for(const m of rows.slice(page*10,page*10+10)){const r=rewards.get(m.uid),card=document.createElement('div');card.className='psn-entry';const memberHeading=psnLine(card,'strong',m.fullName||'Member');psnLine(card,'small',`${m.email} | ${m.uid}`);psnLine(card,'p',r?`${rank(Number(r.lifetimePoints||0))} • ${r.status} • ${r.points} points • ${r.lifetimePoints} lifetime • ${r.completedRentals||0} rewarded rentals`:'Pending activation');if(!r)button(card,'Activate',()=>change(m.uid,'activate',0,'Initial activation'));else if(r.deletionPending){button(card,'Recover interrupted deletion',async()=>{await jdr120RecoverDelete(m.uid);await load();});}else if(r.archived){button(card,'Restore member',async()=>{await jdr120Archive(m,false);await load();});}else{button(card,'Adjust points',async()=>{const v=await jdr902Form('Adjust reward points',`${m.fullName||'Member'} · ${r.points} available · ${r.lifetimePoints} lifetime`,[{key:'delta',label:'Points to add (+) or deduct (−)',type:'number'},{key:'reason',label:'Reason',type:'textarea'}],v=>{const n=Number(v.delta);if(!Number.isSafeInteger(n)||!n||!v.reason.trim()||Number(r.points)+n<0)throw Error('Enter valid points and a reason. Balance cannot be negative.');return {n,reason:v.reason.trim()};},'Review adjustment');if(!v)return;if(await jdrConfirm(`Adjust balance by ${v.n} points? Positive adjustments also increase lifetime points; deductions do not reduce lifetime points.`))await change(m.uid,'adjust',v.n,v.reason);});button(card,'Reward voucher',()=>jdr110AdminVoucher(m.uid));button(card,'Voucher history',()=>jdr114AdminHistory(m.uid));button(card,'Redeem discount',async()=>{const options=[100,200,400,800].filter(n=>n<=Number(r.points)).map(n=>({value:String(n),label:`${n} points — ₱${n/4} discount`}));if(r.status!=='active'||!options.length){jdrNotice('Active membership and at least 100 available points required.');return;}const v=await jdr902Form('Redeem rental discount',`${m.fullName||'Member'} · ${r.points} available points`,[{key:'points',label:'Choose discount',options,value:options[0].value}],v=>Number(v.points),'Review redemption');if(v===null)return;if(await jdrConfirm(`Apply ₱${v/4} discount manually to customer payment?`))await change(m.uid,'redeem',-v,'Discount ₱'+v/4);});button(card,'VIP benefits',()=>jdr87Vip(m.uid));button(card,'Record VIP promo claim',()=>jdr107Claim(m.uid,m.fullName||'Member'));button(card,'Link rental',()=>link(m.uid));button(card,'Credit completed rental',()=>award(m.uid));button(card,'Change status / violation',async()=>{const v=await jdr902Form('Membership status / violation',`${m.fullName||'Member'} · Current status: ${r.status}`,[{key:'status',label:'Membership status',options:['active','warning','suspended','blacklisted'].map(x=>({value:x,label:x[0].toUpperCase()+x.slice(1)})),value:r.status},{key:'reason',label:'Reason / incident',type:'textarea'}],v=>{if(!v.reason.trim())throw Error('Reason required.');return v;},'Review status');if(!v)return;if(await jdrConfirm('Set membership to '+v.status+'?'))await change(m.uid,'status',0,v.reason.trim(),v.status);});button(card,'Points / violation history',async()=>{const snap=await getDocs(query(collection(db,'memberPointsHistory',m.uid,'records'),orderBy('createdAt','desc'),limit(50)));jdr902History(card,snap.docs.map(d=>d.data()));});button(card,'Archive member',async()=>{await jdr120Archive(m,true);await load();});}button(card,'Delete member',async()=>{await jdr120Delete(m);await load();});const details=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Manage member';summary.style.cssText='cursor:pointer;padding:10px 0;color:#b7dcff;font-weight:bold';details.append(summary);for(const b of [...card.querySelectorAll('button')])details.append(b);card.append(details);host.append(card);jdr109MemberProfile(card,m,memberHeading,details,r);}}
 
- const queue=document.createElement('div');queue.className='psn-entry';host.before(queue);
+ const queueBox=document.createElement('details');queueBox.className='jdr120-queue';const queueSummary=psnLine(queueBox,'summary','Pending reward requests');const queue=document.createElement('div');queueBox.append(queue);host.before(queueBox);
  async function redemptionQueue84(){
- guard();queue.replaceChildren();psnLine(queue,'strong','Pending reward requests');
+ guard();queue.replaceChildren();
  const snap=await getDocs(query(collection(db,'memberRedemptionRequests'),where('status','==','pending')));
- if(snap.empty)psnLine(queue,'p','No pending requests.');
+ queueSummary.textContent='Pending reward requests ('+snap.size+')';if(snap.empty)psnLine(queue,'p','No pending requests.');
  for(const d of snap.docs){const x=d.data(),u=d.id,card=document.createElement('div');card.className='psn-entry';queue.append(card);psnLine(card,'strong',members.find(m=>m.uid===u)?.fullName||u);psnLine(card,'p',`${x.points} points — ₱${x.points/4}`);
  for(const decision of ['approved','declined'])button(card,decision==='approved'?'Approve discount':'Decline request',async()=>{
  if(!await jdrConfirm(decision==='approved'?`Confirm ₱${x.points/4} discount for this member? Apply it to the agreed rental payment only once.`:'Decline this request without deducting points?'))return;
@@ -3608,10 +3669,43 @@ function jdr109MemberProfile(card,member,heading,manage,reward){
  $('openMembersPanel').onclick=()=>{openModal('jdrMembersModal');action(load);};$('closeMembersPanel').onclick=()=>closeModal('jdrMembersModal');$('jdrMembersRefresh').onclick=()=>action(load);$('jdrMembersSearch').oninput=()=>{page=0;render();};
 }
 // V8.5 — optional verified member assignment and idempotent rewards.
-function jdr85History(tx,u,id,r){tx.set(doc(db,'memberRentalHistory',u,'records',id),{rentalId:id,gameName:psnGameTitle(r.gameId),slot:r.slot,startDate:r.startDate||'',returnDate:r.returnDate||'',startAt:r.startAt||null,returnAt:r.returnAt||null,status:r.status,...(Number.isFinite(r.estimatePaid)?{estimatePaid:r.estimatePaid}:{}),updatedAt:serverTimestamp()});}
+function jdr85History(tx,u,id,r){tx.set(doc(db,'memberRentalHistory',u,'records',id),{rentalId:id,gameName:psnGameTitle(r.gameId),slot:r.slot,startDate:r.startDate||'',returnDate:r.returnDate||'',startAt:r.startAt||null,returnAt:r.returnAt||null,status:r.status,...(r.actualReturnedAt?{actualReturnedAt:r.actualReturnedAt,latePenaltyHours:r.latePenaltyHours??null,latePenaltyPoints:r.latePenaltyPoints??0,latePenaltyDecision:r.latePenaltyDecision||''}:{}),...(Number.isFinite(r.estimatePaid)?{estimatePaid:r.estimatePaid}:{}),updatedAt:serverTimestamp()});}
 // V9.0: reject stale rental snapshots, including concurrent paid extensions.
-function jdr90RentalFingerprint(r){return JSON.stringify([r.status,r.memberUid||'',r.accountId,r.gameId,r.slot,r.renterName,r.startDate,r.returnDate,r.startAt||null,r.returnAt||null,r.initialPaymentId||'',r.lastPaidExtensionId||'',r.estimatePaid??null,r.updatedAt?.seconds??null,r.updatedAt?.nanoseconds??null]);}
-async function jdr85Complete(id,markReturned,expectedUid,expectedFingerprint){
+function jdr90RentalFingerprint(r){return JSON.stringify([r.status,r.memberUid||'',r.accountId,r.gameId,r.slot,r.renterName,r.startDate,r.returnDate,r.startAt||null,r.returnAt||null,r.initialPaymentId||'',r.lastPaidExtensionId||'',r.estimatePaid??null,r.latePenaltyPolicy||null,r.updatedAt?.seconds??null,r.updatedAt?.nanoseconds??null]);}
+
+/* V10.12 — reviewed return time in PHT; no timers, no Firebase reads here. */
+function jdr120LateHours(r,actualMs){
+ const due=jdr109bExact(r.returnAt);
+ if(due===null||jdr109bDay(due)!==r.returnDate||!Number.isFinite(actualMs))return null;
+ return Math.max(0,Math.floor((actualMs-due)/3600000));
+}
+function jdr120ReturnReview(r){
+ const now=Date.now(), parts=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now).map(p=>[p.type,p.value]));
+ const initial=parts.year+'-'+parts.month+'-'+parts.day+'T'+parts.hour+':'+parts.minute;
+ const known=jdr120LateHours(r,now)!==null, eligible=!!r.memberUid&&known;
+ const legacy=r.latePenaltyPolicy!=='hourly10-v1';
+ return new Promise(resolve=>{
+  const d=document.createElement('dialog');d.className='jdr120-return-dialog';let result=null;
+  const add=(tag,t,parent=d)=>{const e=document.createElement(tag);e.textContent=t;parent.append(e);return e;};
+  add('small','JDIGITALS • VERIFIED RETURN');add('h2','Confirm game return');
+  add('p',(r.renterName||'Renter')+' · '+psnGameTitle(r.gameId));
+  add('p','Expected return: '+(known?jdr109bLabel(r.returnAt):(r.returnDate||'Not recorded')+' · Exact time unavailable'));
+  const label=add('label','Actual verified return (PHT)');const input=add('input','',label);input.type='datetime-local';input.value=initial;input.max=initial;input.required=true;
+  const preview=add('div','');preview.className='jdr120-penalty-preview';
+  const policy=add('p',!r.memberUid?'Guest rental: no member points.':!known?'No reliable exact expiry. No automatic deduction; review manually if needed.':legacy?'Existing rental: apply only if the hourly policy was agreed before this rental. Default is no deduction.':'10 points per completed hour of unapproved delay.');
+  const wrap=add('label','');wrap.className='jdr120-check';const waive=add('input','',wrap);waive.type='checkbox';waive.checked=legacy||!eligible;waive.disabled=!eligible;wrap.append(document.createTextNode(legacy?' No deduction / policy not agreed (uncheck only if previously agreed)':' Waive penalty — approved delay or valid reason'));
+  const rl=add('label','Reason (customer-visible; required for a waived late penalty)');const reason=add('textarea','',rl);reason.maxLength=300;reason.placeholder='Approved extension, emergency, verified return time, etc.';
+  const error=add('p','');error.setAttribute('role','alert');error.className='jdr120-error';
+  const bar=add('div','');bar.className='jdr120-actions';const cancel=add('button','Cancel',bar),ok=add('button','Confirm Return & Update Points',bar);cancel.type=ok.type='button';cancel.onclick=()=>d.close();
+  function actual(){const v=input.value;if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v))return NaN;return Date.parse(v+':00+08:00');}
+  function refresh(){const ms=actual(),h=jdr120LateHours(r,ms);preview.textContent=!eligible||h===null?'Automatic penalty: 0 points':h+' completed late hour(s) · '+(waive.checked?'Waived — 0 points':'Calculated deduction: −'+(h*10)+' points')+'\nDeduction is capped at available points before new rental rewards. No debt.';}
+  input.oninput=waive.onchange=refresh;refresh();
+  ok.onclick=()=>{try{const ms=actual(),start=jdr109bExact(r.startAt);if(!Number.isFinite(ms)||ms>Date.now()||(start!==null&&ms<start))throw Error('Enter the actual return time, not before the rental start or in the future.');const h=jdr120LateHours(r,ms);const waived=!eligible||waive.checked;if(eligible&&h>0&&waived&&!reason.value.trim())throw Error('Enter the reason for waiving this late penalty.');result={actualMs:ms,waived,reason:reason.value.trim(),policyAgreed:eligible&&!waive.checked};d.close();}catch(e){error.textContent=e.message;}};
+  d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});document.body.append(d);d.showModal();
+ });
+}
+
+async function jdr85Complete(id,markReturned,expectedUid,expectedFingerprint,decision){
  if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin only');
  const rr=doc(db,'psnRentals',id);
  const initial=await getDoc(rr);if(!initial.exists())throw Error('Rental missing');
@@ -3623,23 +3717,44 @@ async function jdr85Complete(id,markReturned,expectedUid,expectedFingerprint){
  if(jdr90RentalFingerprint(r)!==jdr90RentalFingerprint(baseline))throw Error('Rental or payment changed during confirmation. Refresh and retry.');
  if(r.memberUid!==uid||(expectedUid&&uid!==expectedUid))throw Error('Member link changed. Refresh and retry.');
  if(r.status!=='returned'&&(!markReturned||r.status!=='rented'))throw Error('Requires confirmed return.');
- let message='Return saved.';
+ const isNewReturn=markReturned&&r.status==='rented';
+ if(isNewReturn&&(!decision||!Number.isFinite(decision.actualMs)))throw Error('Review the actual return time first.');
+ let message='Return saved.', returnPatch={};
+ if(isNewReturn){
+  const hours=jdr120LateHours(r,decision.actualMs), start=jdr109bExact(r.startAt);
+  if(decision.actualMs>Date.now()||(start!==null&&decision.actualMs<start))throw Error('Invalid verified return time.');
+  returnPatch={actualReturnedAt:new Date(decision.actualMs).toISOString(),latePenaltyHours:hours,latePenaltyPoints:0,latePenaltyDecision:!uid?'guest':hours===null?'manual-review':decision.waived?'waived':'assessed'};
+ }
  if(uid){
  const mr=doc(db,'memberRewards',uid),lr=doc(db,'memberPointsHistory',uid,'records','rental_'+id);
  const [m,l,...ps]=await Promise.all([tx.get(mr),tx.get(lr),...payments.docs.map(p=>tx.get(p.ref))]);
  const valid=ps.filter(p=>p.exists()&&p.data().type==='income'&&p.data().rentalId===id&&['New rental','Rental extension'].includes(p.data().category)&&Number.isFinite(Number(p.data().amount))&&Number(p.data().amount)>0);
  const base=valid.filter(p=>p.data().category==='New rental');
  const paid=valid.reduce((a,p)=>a+Math.round(Number(p.data().amount)*100),0)/100;
+ const x=m.data();let delta=0,penalty=0,award=false;
  if(l.exists())message='Rental already rewarded. No duplicate points.';
- else if(r.rewardBlockedAtReturn||!m.exists()||m.data().status!=='active'){message='Rewards skipped: membership not active at return or currently restricted.';if(markReturned&&r.status==='rented')tx.update(rr,{rewardBlockedAtReturn:true});}
+ else if(r.rewardBlockedAtReturn||!m.exists()||x.status!=='active'){message='Rewards skipped: membership not active at return or currently restricted.';if(isNewReturn)returnPatch.rewardBlockedAtReturn=true;}
  else if(base.length!==1||!Number.isFinite(paid)||paid<=0||(r.initialPaymentId&&base[0].id!==r.initialPaymentId)||(r.lastPaidExtensionId&&!valid.some(p=>p.id===r.lastPaidExtensionId))||(Number.isFinite(r.estimatePaid)&&Math.round(r.estimatePaid*100)!==Math.round(paid*100)))message='Return saved; rewards skipped: confirmed payment records incomplete. Review and use Credit completed rental.';
- else {const x=m.data(),life=Number(x.lifetimePoints||0),balance=Number(x.points||0),mult=life>=10000?2:life>=5000?1.5:life>=2500?1.25:life>=1000?1.1:1,delta=Math.floor(Math.floor(paid/10)*mult+1e-9),next=life+delta;
- if(!Number.isSafeInteger(next)||!Number.isSafeInteger(balance+delta)||balance<0||life<0)throw Error('Invalid member points.');
- tx.update(mr,{points:balance+delta,lifetimePoints:next,rank:next>=10000?'Legendary Gamer':next>=5000?'Platinum Gamer':next>=2500?'Gold Gamer':next>=1000?'Silver Gamer':'Bronze Gamer',completedRentals:Number(x.completedRentals||0)+1,updatedAt:serverTimestamp()});
- tx.set(lr,{kind:'rental',rentalId:id,paid,delta,createdAt:serverTimestamp(),actor:ADMIN_UID});message=`Rental completed: +${delta} reward points.`;}
- jdr85History(tx,uid,id,{...r,status:'returned'});
+ else {const life=Number(x.lifetimePoints||0),mult=life>=10000?2:life>=5000?1.5:life>=2500?1.25:life>=1000?1.1:1;delta=Math.floor(Math.floor(paid/10)*mult+1e-9);award=true;message=`Rental completed: +${delta} reward points.`;}
+ if(isNewReturn&&returnPatch.latePenaltyHours!==null&&returnPatch.latePenaltyHours>0){
+  const assessed=returnPatch.latePenaltyHours*10;
+  if(!decision.waived&&decision.policyAgreed&&m.exists())penalty=Math.min(Number(x.points||0),assessed);
+  if(!m.exists())returnPatch.latePenaltyDecision='no-member-balance';
+  returnPatch.latePenaltyPoints=penalty;
+  // Deterministic record ID + rented-to-returned transition: retries cannot deduct twice.
+  tx.set(doc(db,'memberPointsHistory',uid,'records','late_'+id),{kind:decision.waived?'late_waived':'late_penalty',rentalId:id,delta:-penalty,reason:decision.waived?(decision.reason||'No deduction approved'):(returnPatch.latePenaltyHours+' completed late hour(s) × 10 points; capped at available balance'),createdAt:serverTimestamp(),actor:ADMIN_UID});
+  message+=' Late return: '+returnPatch.latePenaltyHours+' hour(s); '+(decision.waived?'penalty waived.':'−'+penalty+' points deducted.');
  }
- if(markReturned&&r.status!=='returned')tx.update(rr,{status:'returned',updatedAt:serverTimestamp()});
+ if(m.exists()&&(award||penalty>0)){
+  const life=Number(x.lifetimePoints||0),balance=Number(x.points||0),next=life+delta,available=balance-penalty+delta;
+  if(!Number.isSafeInteger(next)||!Number.isSafeInteger(available)||!Number.isSafeInteger(penalty)||balance<0||life<0||available<0)throw Error('Invalid member points.');
+  const patch={points:available,updatedAt:serverTimestamp()};
+  if(award){Object.assign(patch,{lifetimePoints:next,rank:next>=10000?'Legendary Gamer':next>=5000?'Platinum Gamer':next>=2500?'Gold Gamer':next>=1000?'Silver Gamer':'Bronze Gamer',completedRentals:Number(x.completedRentals||0)+1});tx.set(lr,{kind:'rental',rentalId:id,paid,delta,createdAt:serverTimestamp(),actor:ADMIN_UID});}
+  tx.update(mr,patch);message+=' Available balance: '+available+' points.';
+ }
+ jdr85History(tx,uid,id,{...r,...returnPatch,status:'returned'});
+ }
+ if(isNewReturn)tx.update(rr,{...returnPatch,status:'returned',updatedAt:serverTimestamp()});
  return message;
  });
 }
