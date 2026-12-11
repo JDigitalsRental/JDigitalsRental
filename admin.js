@@ -2846,6 +2846,25 @@ $("psnRentalForm").onsubmit=async e=>{
   $("jdr85Member").value="";psnClearRental();await psnLoad();jdrToggleNewRentalPayment();
  }catch(err){psnMsg("psnRentalMessage","❌ "+err.message);}finally{jdrNewRentalSaving=false;btn.disabled=false;jdrToggleNewRentalPayment();}
 };
+// V10.12.2 — Safe availability reconciliation. Retry once with fresh server snapshots on revision conflict.
+function jdrAvailabilityConflict(gameId){
+ const err=new Error('Inventory changed for '+gameId+'; retry refresh.');err.code='jdr/inventory-changed';return err;
+}
+async function jdrAvailabilityRetry(work){
+ for(let attempt=0;attempt<2;attempt++){
+  try{return await work();}
+  catch(err){if(err?.code!=='jdr/inventory-changed'||attempt===1)throw err;console.warn('Availability inventory revision conflict; reloading server inventory once.');}
+ }
+}
+async function jdrAvailabilityInventory(){
+ const [as,rs]=await Promise.all([getDocsFromServer(collection(db,'psnAccounts')),getDocsFromServer(collection(db,'psnRentals'))]);
+ return {accounts:as.docs.map(d=>({id:d.id,...d.data()})),rentals:rs.docs.map(d=>({id:d.id,...d.data()}))};
+}
+function jdrAvailabilityPatch(gameDoc,accounts,rentals){
+ const changes={};
+ for(const slot of ['trophy','nonTrophy']){const pub=jdrPublicSlotFromRentals(gameDoc.id,slot,accounts,rentals);if(pub)Object.assign(changes,jdr10PublicFields(slot,pub));}
+ return Object.keys(changes).length?jdr10OverallPatch(gameDoc.data(),changes):null;
+}
 // V6.7 — Admin-only one-tap reconciliation for existing PSN account inventory.
 (function(){
  const mount=document.getElementById("psnAccountForm");if(!mount)return;
@@ -2857,38 +2876,38 @@ $("psnRentalForm").onsubmit=async e=>{
   if(auth.currentUser?.uid!==ADMIN_UID)return;
   button.disabled=true;button.textContent="⏳ Syncing all games...";
   try{
-   const gSnap=await getDocsFromServer(collection(db,"games"));
-   const [aSnap,rSnap]=await Promise.all([getDocsFromServer(collection(db,"psnAccounts")),getDocsFromServer(collection(db,"psnRentals"))]);
-   const accounts=aSnap.docs.map(d=>({id:d.id,...d.data()}));
-   const rentals=rSnap.docs.map(d=>({id:d.id,...d.data()}));
-   const changesByGame=[];let count=0;
-   for(const gameDoc of gSnap.docs){
-    const changes={};
-    for(const slot of ["trophy","nonTrophy"]){
-     const result=jdrPublicSlotFromRentals(gameDoc.id,slot,accounts,rentals);
-     if(!result)continue;
-     const fields=slotFields(slot);
-     Object.assign(changes,jdr10PublicFields(slot,result));
-    }
-    if(Object.keys(changes).length){changesByGame.push({gameDoc,changes:jdr10OverallPatch(gameDoc.data(),changes)});count++;}
-   }
-   if(count)await runTransaction(db,async tx=>{const current=await Promise.all(changesByGame.map(x=>tx.get(x.gameDoc.ref)));for(let i=0;i<current.length;i++){if(!current[i].exists()||jdr10Revision(current[i].data())!==jdr10Revision(changesByGame[i].gameDoc.data()))throw Error("Inventory changed; retry refresh.");}for(const x of changesByGame)tx.update(x.gameDoc.ref,{...x.changes,updatedAt:serverTimestamp()});});
+   const count=await jdrAvailabilityRetry(async()=>{
+    const gSnap=await getDocsFromServer(collection(db,'games'));
+    const {accounts,rentals}=await jdrAvailabilityInventory();
+    const changesByGame=[];
+    for(const gameDoc of gSnap.docs){const changes=jdrAvailabilityPatch(gameDoc,accounts,rentals);if(changes)changesByGame.push({gameDoc,changes});}
+    if(changesByGame.length)await runTransaction(db,async tx=>{
+     const current=await Promise.all(changesByGame.map(x=>tx.get(x.gameDoc.ref)));
+     for(let i=0;i<current.length;i++){const baseline=changesByGame[i].gameDoc;if(!current[i].exists()||jdr10Revision(current[i].data())!==jdr10Revision(baseline.data()))throw jdrAvailabilityConflict(baseline.id);}
+     for(const x of changesByGame)tx.update(x.gameDoc.ref,{...x.changes,updatedAt:serverTimestamp()});
+    });
+    return changesByGame.length;
+   });
    await loadAdminGames();
    button.textContent=`✅ ${count} game(s) synced to customer website`;
   }catch(e){console.error(e);button.textContent="❌ Sync failed — tap to retry";jdrNotice("Public availability sync failed: "+e.message);}
   finally{button.disabled=false;}
  });
 })();
-// MULTI-ACCOUNT SLOT SYNC V6.6 — PSN accounts are the capacity source.
 // A rental is never released by date alone; only status="returned" releases it.
 async function jdrRefreshPublicSlotsForGame(gameId){
  if(auth.currentUser?.uid!==ADMIN_UID||!gameId)return;
- const gr=doc(db,'games',gameId),baseline=await getDocFromServer(gr);if(!baseline.exists())return;
- const [as,rs]=await Promise.all([getDocsFromServer(collection(db,'psnAccounts')),getDocsFromServer(collection(db,'psnRentals'))]);
- const accounts=as.docs.map(d=>({id:d.id,...d.data()})),rentals=rs.docs.map(d=>({id:d.id,...d.data()}));
- await runTransaction(db,async tx=>{const g=await tx.get(gr);if(!g.exists())return;if(jdr10Revision(g.data())!==jdr10Revision(baseline.data()))throw Error('Inventory changed. Refresh customer slots again.');
- const changes={};for(const slot of ['trophy','nonTrophy']){const pub=jdrPublicSlotFromRentals(gameId,slot,accounts,rentals);if(pub)Object.assign(changes,jdr10PublicFields(slot,pub));}
- if(Object.keys(changes).length)tx.update(gr,{...jdr10OverallPatch(g.data(),changes),updatedAt:serverTimestamp()});});
+ const gr=doc(db,'games',gameId);
+ await jdrAvailabilityRetry(async()=>{
+  const baseline=await getDocFromServer(gr);if(!baseline.exists())return;
+  const {accounts,rentals}=await jdrAvailabilityInventory();
+  const changes=jdrAvailabilityPatch(baseline,accounts,rentals);
+  if(!changes)return;
+  await runTransaction(db,async tx=>{
+   const g=await tx.get(gr);if(!g.exists()||jdr10Revision(g.data())!==jdr10Revision(baseline.data()))throw jdrAvailabilityConflict(gameId);
+   tx.update(gr,{...changes,updatedAt:serverTimestamp()});
+  });
+ });
  await loadAdminGames();
 }
 
@@ -4038,7 +4057,15 @@ $('jdrFinderGame').onchange=jdrFinderRender;
 $('jdrFinderSlot').onchange=jdrFinderRender;
 $('jdrFinderRefresh').onclick=()=>psnLoad(false);
 /* V10.2 — Permanent sales, conversion and verified recovery. Cached inventory; no new listeners. */
-function jdr10Revision(g){return JSON.stringify([g.inventoryRevision||null,g.updatedAt||null,g.status||'',g.trophyStatus||'',g.nonTrophyStatus||'',g.trophyDate||'',g.nonTrophyDate||'',g.permanentSale||null,g.permanentSoldTrophy||0,g.permanentSoldNonTrophy||0,g.lastPermanentReleaseId||null]);}
+// V10.12.2 — Firestore map key order is not an inventory change. Preserve exact timestamp precision.
+function jdr10Canonical(value){
+ if(value===null||typeof value!=='object')return value;
+ if(typeof value.toMillis==='function'&&Number.isInteger(value.seconds)&&Number.isInteger(value.nanoseconds))return ['__jdrTimestamp',value.seconds,value.nanoseconds];
+ if(value instanceof Date)return ['__jdrDate',value.getTime()];
+ if(Array.isArray(value))return value.map(jdr10Canonical);
+ return Object.fromEntries(Object.keys(value).sort().map(k=>[k,jdr10Canonical(value[k])]));
+}
+function jdr10Revision(g){return JSON.stringify(jdr10Canonical([g.inventoryRevision||null,g.updatedAt||null,g.status||'',g.trophyStatus||'',g.nonTrophyStatus||'',g.trophyDate||'',g.nonTrophyDate||'',g.permanentSale||null,g.permanentSoldTrophy||0,g.permanentSoldNonTrophy||0,g.lastPermanentReleaseId||null]));}
 function jdr10Money(raw,allowZero=false){const v=Number(raw);if(String(raw).trim()===''||!Number.isFinite(v)||v<(allowZero?0:0.01)||v>100000000||Math.abs(v*100-Math.round(v*100))>1e-5)throw Error('Enter a valid peso amount with at most two decimal places.');return Math.round(v*100)/100;}
 function jdr10Config(g){const x=g?.permanentSale||{};return {enabled:x.enabled===true,trophyEnabled:x.trophyEnabled===true,nonTrophyEnabled:x.nonTrophyEnabled===true,trophyPrice:Number(x.trophyPrice||0),nonTrophyPrice:Number(x.nonTrophyPrice||0)};}
 function jdr10Offer(g,slot){const x=jdr10Config(g);return x.enabled&&x[slot+'Enabled']&&x[slot+'Price']>0&&g?.status!=='upcoming';}
