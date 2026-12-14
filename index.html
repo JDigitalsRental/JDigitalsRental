@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- JDigitalsRental V10.12.3: PayPal automatic USD reference in rental summary and Messenger; existing PHP receipt estimate retained. -->
 <!-- JDigitalsRental V10.0 Phase 2: public permanent access inquiries; JDigitalsRental V6.9 low-read audit: public real-time availability preserved; V6.7: PSN multi-slot public availability compatibility; retains existing rental form -->
 <html lang="en">
 <head>
@@ -5293,7 +5294,7 @@ Rental Period: ${periodLabel(selectedPeriod)}
 Rental Plan: ${planLabel(selectedPeriod)}
 Account Type: ${accountLabel(selectedAccount)}
 Price: ${money(price)}${voucher?`\nReward Voucher: ${voucher.code}\nDiscount: ${money(voucher.discount)}\nEstimated final rental price: ${money(netPrice)}\nVoucher is subject to admin validation; do not pay until confirmed.${waiting?"\nWaiting list only: voucher remains unused and must be revalidated when a slot is available.":""}`:""}
-Payment Method: ${document.getElementById("jdrPaymentMethod")?.value || "To be confirmed"}${document.getElementById("jdrPaymentMethod")?.value.startsWith("PayPal") && window.jdrPayPalEstimate?.(netPrice) ? `\nEstimated business cost-recovery amount (PHP): ${money(window.jdrPayPalEstimate(netPrice).gross)}\nThis is an estimate only, not an amount due. Please confirm final payment and currency with admin. Do not pay until your rental slot is confirmed.` : ""}
+Payment Method: ${document.getElementById("jdrPaymentMethod")?.value || "To be confirmed"}${document.getElementById("jdrPaymentMethod")?.value.startsWith("PayPal") && window.jdrPayPalEstimate?.(netPrice) ? (window.jdrPayPalMessage?.(netPrice) || `\nEstimated business cost-recovery amount (PHP): ${money(window.jdrPayPalEstimate(netPrice).gross)}\nUSD estimate unavailable. Please confirm final payment and currency with admin. Do not pay until your rental slot is confirmed.`) : ""}
 
 ${swapMessage(selectedPeriod, price)}📌 My name matches the name on my Facebook account.
 
@@ -7452,7 +7453,7 @@ function init(){
  grid.before(box);const select=box.querySelector('select'),status=box.querySelector('small');
  const names=new Intl.DisplayNames(['en'],{type:'region'});
  Object.keys(countries).sort((a,b)=>names.of(a).localeCompare(names.of(b))).forEach(c=>select.add(new Option(names.of(c)+' — '+countries[c],c)));
- let manual=false, rates=null, stamp='', currency='PHP';
+ let manual=false, rates=null, stamp='', rateStampMs=0, currency='PHP';
  try{const saved=localStorage.getItem('jdrIntCountry');if(countries[saved]){select.value=saved;manual=true;}}catch(e){}
  if(!manual){let region;try{region=new Intl.Locale(navigator.language).region;}catch(e){}select.value=countries[region]&&region!=='UM'?region:'PH';}else if(select.value==='UM'){select.value='PH';try{localStorage.setItem('jdrIntCountry','PH');}catch(e){}}
  box.classList.add('jdr-currency-premium');select.hidden=true;box.querySelector('label').remove();
@@ -7467,10 +7468,34 @@ function init(){
  trigger.onclick=()=>{if(!menu.hidden){close();return;}menu.hidden=false;trigger.setAttribute('aria-expanded','true');input.value='';draw();input.focus();};input.addEventListener('input',draw);box.addEventListener('keydown',e=>{if(e.key==='Escape'&&!menu.hidden){close();trigger.focus();}});document.addEventListener('click',e=>{if(!box.contains(e.target))close();});sync();
 
  const fmt=(n,c)=>new Intl.NumberFormat('en',{style:'currency',currency:c,currencyDisplay:'code'}).format(n);
+ // V10.12.3 — reuse the existing public FX response. No Firestore requests.
+ function validFx(code){
+   const r=Number(rates?.[code]), age=Date.now()-rateStampMs;
+   return rateStampMs>0 && age>=-300000 && age<=72*3600000 && Number.isFinite(r)&&r>0 ? r : null;
+ }
+ function paypalQuote(net){
+   const q=window.jdrPayPalEstimate(net);if(!q)return null;
+   const usdRate=validFx('USD');
+   const localCode=countries[select.value]||'PHP';
+   const localRate=localCode!=='PHP'&&localCode!=='USD'?validFx(localCode):null;
+   const usdAmount=usdRate?Math.ceil(q.gross*usdRate*100-1e-9)/100:null;
+   return {q,usdRate,usdAmount,localCode,localRate,localAmount:localRate?q.gross*localRate:null,asOf:rateStampMs?new Date(rateStampMs).toISOString().slice(0,10):''};
+ }
+ window.jdrPayPalMessage=function(net){
+   const v=paypalQuote(net);if(!v)return '';
+   const lines=['Estimated business cost-recovery amount (PHP): '+fmt(v.q.gross,'PHP')];
+   if(v.usdAmount!==null){lines.push('Estimated USD equivalent: '+fmt(v.usdAmount,'USD'));}
+   else{lines.push('Estimated USD equivalent: unavailable (exchange rate not loaded or stale).');}
+   if(v.localAmount!==null)lines.push('Estimated local currency equivalent: '+fmt(v.localAmount,v.localCode));
+   if(v.usdRate)lines.push('Reference exchange rate: USD 1 = PHP '+(1/v.usdRate).toFixed(4)+' (as of '+v.asOf+' UTC).');
+   lines.push('Estimates only; fee model assumes receipt in PHP. PayPal conversion rates and fees for USD or other currencies may differ. Please confirm the final amount and payment currency with admin. Do not pay until your rental slot is confirmed.');
+   return '\n'+lines.join('\n');
+ };
+
  const amount=t=>{const m=t.match(/₱\s*([\d,]+(?:\.\d+)?)/);return m?Number(m[1].replace(/,/g,'')):null;};
  const targets='#gameGrid .jdr-compact-price strong,#jdrDetailsPrices strong,#jdrDetailsPrices span,#jdrBuilderTotal';
  function refresh(){
- currency=countries[select.value]||'PHP';const rate=rates?.[currency];
+ currency=countries[select.value]||'PHP';const rate=validFx(currency);
  status.textContent=currency==='PHP'?'Prices in Philippine pesos.':rate?'Estimated conversion · '+stamp+' · provider fees not included.':'Exchange rate unavailable; PHP prices remain valid.';
  document.querySelectorAll(targets).forEach(el=>{
  if(el.closest('.jdr-int-est')||el.querySelector('strong,span'))return;
@@ -7487,13 +7512,15 @@ function init(){
  if(panel.hidden||!Number.isFinite(n)||n<=0){panel.hidden=true;return;}
  const waiting=/waiting/i.test(document.getElementById('continueRental')?.textContent||'');
  const qr=panel.querySelector('details');qr.hidden=waiting;if(waiting)qr.open=false;
- const q=window.jdrPayPalEstimate(n);
+ const quote=paypalQuote(n);if(!quote){panel.hidden=true;return;}const q=quote.q;
  const msg=(waiting?'Waiting list — do not send payment until your rental slot is confirmed. ':'')+'Rental: '+fmt(n,'PHP')+(rate&&currency!=='PHP'?' (≈ '+fmt(n*rate,currency)+')':'')+'. Commercial payment in PHP. Final payment amount must be confirmed by admin.';
  let breakdown=panel.querySelector('.jdr-paypal-breakdown');
  if(!breakdown){breakdown=document.createElement('div');breakdown.className='jdr-paypal-breakdown';panel.querySelector('p').after(breakdown);}
- const foreign=rate&&currency!=='PHP'?' (≈ '+fmt(q.gross*rate,currency)+')':'';
- const rows=[['Target rental income',fmt(n,'PHP')],['Estimated receiving cost',fmt(q.receiving,'PHP')],['Estimated GCash cost',fmt(q.withdrawal,'PHP')],['Cost-recovery estimate',fmt(q.gross,'PHP')+foreign],['Estimated net',fmt(q.net,'PHP')]];
- const markup=rows.map(([label,value])=>'<div class="jdr-builder-line"><span>'+label+'</span><strong>'+value+'</strong></div>').join('')+'<small>Illustrative business-cost estimate only, not an amount due or a mandatory surcharge. Assumes PHP receipt, 4.4% + PHP 15 and pooled GCash withdrawals at 1% (minimum PHP 500). Currency conversion costs excluded. Do not pay until confirmed.</small>';
+ const rows=[['Target rental income',fmt(n,'PHP')],['Estimated receiving cost',fmt(q.receiving,'PHP')],['Estimated GCash cost',fmt(q.withdrawal,'PHP')],['Cost-recovery estimate',fmt(q.gross,'PHP')],['Estimated USD equivalent',quote.usdAmount!==null?'≈ '+fmt(quote.usdAmount,'USD'):'Rate unavailable']];
+ if(quote.localAmount!==null)rows.push(['Estimated local equivalent','≈ '+fmt(quote.localAmount,quote.localCode)]);
+ if(quote.usdRate)rows.push(['Reference rate (as of '+quote.asOf+' UTC)','USD 1 ≈ PHP '+(1/quote.usdRate).toFixed(4)]);
+ rows.push(['Estimated net (PHP receipt)',fmt(q.net,'PHP')]);
+ const markup=rows.map(([label,value])=>'<div class="jdr-builder-line"><span>'+label+'</span><strong>'+value+'</strong></div>').join('')+'<small>Illustrative business-cost estimate only, not an amount due or a mandatory surcharge. Assumes PHP receipt, 4.4% + PHP 15 and pooled GCash withdrawals at 1% (minimum PHP 500). USD and local currency figures are reference estimates, not confirmed charges. PayPal conversion rates and fees for non-PHP receipt may differ. Do not pay until confirmed.</small>';
  if(breakdown.dataset.markup!==markup){breakdown.innerHTML=markup;breakdown.dataset.markup=markup;}
 
  if(panel.querySelector('p').textContent!==msg)panel.querySelector('p').textContent=msg;
@@ -7503,7 +7530,7 @@ function init(){
  select.addEventListener('change',()=>{manual=true;try{localStorage.setItem('jdrIntCountry',select.value);}catch(e){}schedule();});
  document.addEventListener('change',schedule);document.addEventListener('click',schedule);
  for(const id of ['gameGrid','jdrDetails','rentalModal']){const el=document.getElementById(id);if(el)new MutationObserver(schedule).observe(el,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class']});}
- async function load(){try{const r=await fetch('https://open.er-api.com/v6/latest/PHP');if(!r.ok)throw Error();const d=await r.json();if(d.result!=='success'||!d.rates||Date.now()-d.time_last_update_unix*1000>72*3600000)throw Error();rates=d.rates;stamp=new Date(d.time_last_update_unix*1000).toLocaleDateString('en');}catch(e){rates=null;}schedule();}
+ async function load(){try{const r=await fetch('https://open.er-api.com/v6/latest/PHP');if(!r.ok)throw Error();const d=await r.json();if(d.result!=='success'||!d.rates||Date.now()-d.time_last_update_unix*1000>72*3600000)throw Error();rates=d.rates;rateStampMs=Number(d.time_last_update_unix)*1000;stamp=new Date(rateStampMs).toLocaleDateString('en');}catch(e){rates=null;rateStampMs=0;}schedule();}
  // Browser locale is a country hint; manual choice always takes precedence.
  load();setInterval(load,3600000);schedule();
 }
