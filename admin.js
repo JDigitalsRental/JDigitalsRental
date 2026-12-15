@@ -3447,35 +3447,98 @@ function jdrSwapApproval(warning){return new Promise(resolve=>{
  buttons[0].onclick=()=>d.close();buttons[1].onclick=()=>{if(check.checked){result={reason:d.querySelector('textarea').value.trim()};d.close();}};
  document.body.append(d);d.addEventListener('close',()=>{d.remove();resolve(result);},{once:true});d.showModal();buttons[0].focus();
 });}
+// V10.12.5 — Admin-approved slot change, including same-game transfers.
+function jdr125SwapTargets(r,slot,accounts,rentals,games){
+ if(!['trophy','nonTrophy'].includes(slot)||(slot!==r.slot&&r.rentalPlan!=='unli'))return [];
+ const targets=[];
+ for(const a of accounts)for(const gid of new Set(a.gameIds||[])){
+  if((gid===r.gameId&&slot===r.slot)||!games.has(gid)||games.get(gid).status==='upcoming')continue;
+  if(!jdr10Free(a,slot,rentals))continue;
+  targets.push({accountId:a.id,gameId:gid,slot});
+ }
+ return targets.sort((a,b)=>Number(b.gameId===r.gameId)-Number(a.gameId===r.gameId)||psnGameTitle(a.gameId).localeCompare(psnGameTitle(b.gameId)));
+}
+function jdr125SwapAffected(source,target,accounts){
+ const result=new Map();
+ const add=(gid,slot)=>{if(!result.has(gid))result.set(gid,new Set());result.get(gid).add(slot);};
+ add(source.gameId,source.slot);add(target.gameId,target.slot);
+ for(const a of accounts){if(a.id===source.accountId)for(const gid of a.gameIds||[])add(gid,source.slot);if(a.id===target.accountId)for(const gid of a.gameIds||[])add(gid,target.slot);}
+ return result;
+}
 async function jdrOpenSwap(r){
  if(auth.currentUser?.uid!==ADMIN_UID)return;
  if(!jdrSwapLabels[r.rentalPlan]){jdrNotice('Configure the rental plan and previous swap dates in Edit Renter first.');return;}
- let warning;try{warning=jdrSwapWarning(r,todayISO());}catch(e){jdrNotice(e.message);return;}
+ let warning;try{warning=jdrSwapWarning(r,todayISO());if(jdr93Overdue(r))throw Error('Rental expired or not active.');}catch(e){jdrNotice(e.message);return;}
  const approval=warning?await jdrSwapApproval(warning):null;if(warning&&!approval)return;
  const approvedFingerprint=jdrSwapFingerprint(r);
- const dlg=document.createElement('dialog');dlg.style.cssText='width:min(92vw,480px);max-height:85vh;overflow:auto;background:#09172c;color:white;border:1px solid #31558d;border-radius:14px;padding:20px';
- dlg.innerHTML=`<div class="psn-panel"><h3>🔄 Smart Swap Game</h3><p id="jdrSwapInfo"></p><p id="jdrSwapSummary"></p><label>Available game and PSN account</label><select id="jdrSwapTarget"></select><label><input type="checkbox" id="jdrSwapProof" style="width:auto"> Verified return / disable proof and account access secured</label><p id="jdrSwapMessage" role="status"></p><button type="button" id="jdrSwapConfirm">Confirm swap</button> <button type="button" id="jdrSwapClose">Close</button></div>`;
+ const dlg=document.createElement('dialog');dlg.className='jdr-premium-dialog';dlg.style.cssText='width:min(92vw,480px);max-height:85vh;overflow:auto;background:#09172c;color:white;border:1px solid #31558d;border-radius:14px;padding:20px;box-sizing:border-box';
+ dlg.innerHTML=`<div class="psn-panel"><h3>🔄 Smart Swap / Change Slot</h3><p id="jdrSwapInfo"></p><p id="jdrSwapSummary"></p><label>Target account type</label><select id="jdrSwapSlot"><option value="trophy">🏆 Trophy</option><option value="nonTrophy">🎮 Non-Trophy</option></select><label>Available game and PSN account</label><select id="jdrSwapTarget"></select><div id="jdrSwapSlotReview" hidden style="padding:12px;border:1px solid #8c7040;border-radius:10px;background:#302719;color:#ffe0a0;margin:10px 0"><strong>Admin-approved account type change</strong><p id="jdrSwapSlotWarning"></p><label>Reason for slot change <textarea id="jdrSwapSlotReason" rows="2" maxlength="500" placeholder="e.g. Approved Trophy upgrade" style="width:100%;box-sizing:border-box"></textarea></label><label><input type="checkbox" id="jdrSwapSlotApprove" style="width:auto"> I authorize this account type change with no additional charge.</label></div><label><input type="checkbox" id="jdrSwapProof" style="width:auto"> Verified return / disable proof and account access secured</label><p id="jdrSwapMessage" role="status" aria-live="polite"></p><button type="button" id="jdrSwapConfirm">Confirm swap</button> <button type="button" id="jdrSwapClose">Close</button></div>`;
  document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove());dlg.showModal();
- const q=id=>dlg.querySelector('#'+id),msg=q('jdrSwapMessage'),btn=q('jdrSwapConfirm'),close=q('jdrSwapClose');
- q('jdrSwapInfo').textContent=r.renterName+' • '+psnGameTitle(r.gameId)+' • '+psnSlotLabel(r.slot)+' • Expiry: '+r.returnDate;
+ const q=id=>dlg.querySelector('#'+id),msg=q('jdrSwapMessage'),btn=q('jdrSwapConfirm'),close=q('jdrSwapClose'),slotInput=q('jdrSwapSlot'),targetInput=q('jdrSwapTarget');
+ q('jdrSwapInfo').textContent=r.renterName+' • '+psnGameTitle(r.gameId)+' • '+psnSlotLabel(r.slot)+' • Expiry: '+jdr93Label(r.returnDate,r.returnAt);
  q('jdrSwapSummary').textContent=jdrSwapLabels[r.rentalPlan]+' • Recorded swaps: '+(r.swapCount||0)+(warning?' • Admin override approved':' • Eligible to swap');
- close.onclick=()=>dlg.close();dlg.addEventListener('cancel',e=>{if(btn.disabled&&close.disabled)e.preventDefault()});
- const targets=[];for(const a of psnAccounts)for(const gid of a.gameIds||[]){if(gid===r.gameId||!gameCache.has(gid)||gameCache.get(gid).status==='upcoming')continue;if(!jdr10Free(a,r.slot,psnRentals))continue;targets.push({accountId:a.id,gameId:gid});const o=document.createElement('option');o.value=String(targets.length-1);o.textContent=psnGameTitle(gid)+' — '+a.email;q('jdrSwapTarget').append(o);}
- if(!targets.length)msg.textContent='No eligible free account slots. Refresh rentals and retry.';
- btn.onclick=async()=>{if(!q('jdrSwapProof').checked){msg.textContent='Verify return proof first.';return;}const target=targets[Number(q('jdrSwapTarget').value)];if(!target)return;btn.disabled=close.disabled=true;try{
- const day=todayISO();if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin access required.');
- const [as,rs]=await Promise.all([getDocs(collection(db,'psnAccounts')),getDocs(collection(db,'psnRentals'))]);
- if(!await jdr91Review(r.renterName,r.memberUid,rs.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.id!==r.id),r.phoneNumber)){btn.disabled=close.disabled=false;return;}
- const gids=[r.gameId,target.gameId], ar=as.docs.filter(d=>(d.data().gameIds||[]).some(g=>gids.includes(g))).map(d=>d.ref), rr=rs.docs.filter(d=>d.id!==r.id&&(gids.includes(d.data().gameId)||d.data().accountId===target.accountId)).map(d=>d.ref);
- const ref=doc(db,'psnRentals',r.id),gr=gids.map(g=>doc(db,'games',g)),hr=doc(collection(db,'psnRentalHistory'));
- await runTransaction(db,async tx=>{const [current,g1,g2,...rest]=await Promise.all([tx.get(ref),...gr.map(x=>tx.get(x)),...ar.map(x=>tx.get(x)),...rr.map(x=>tx.get(x))]);if(!current.exists()||!g1.exists()||!g2.exists()||g2.data().status==='upcoming')throw Error('Rental or game unavailable.');const f=current.data();await jdr91MemberGuard(tx,f.memberUid);if(f.gameId!==r.gameId||f.accountId!==r.accountId||f.slot!==r.slot||f.returnDate!==r.returnDate)throw Error('Rental changed. Refresh.');const liveWarning=jdrSwapWarning(f,day);if(jdrSwapFingerprint(f)!==approvedFingerprint||liveWarning!==warning)throw Error('Swap eligibility changed. Close and reopen to review.');if(liveWarning&&!approval)throw Error('Admin approval required.');
- const accounts=rest.slice(0,ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()})),others=rest.slice(ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()}));
- if(!accounts.some(a=>a.id===target.accountId&&(a.gameIds||[]).includes(target.gameId)&&jdr10Free(a,f.slot,others)))throw Error('Target slot no longer available or permanently sold.');
- const dates=[...(f.swapDates||[]),day],next={...f,...target,swapDates:dates,swapCount:dates.length};
- for(let i=0;i<gids.length;i++){const pub=jdrPublicSlotFromRentals(gids[i],f.slot,accounts,[...others,{...next,id:r.id}]);if(!pub)throw Error('Cannot verify public slot capacity.');const fields=slotFields(f.slot);tx.update(gr[i],{...jdr10OverallPatch(i===0?g1.data():g2.data(),jdr10PublicFields(f.slot,pub)),updatedAt:serverTimestamp()});}
- tx.update(ref,{...target,gameName:psnGameTitle(target.gameId),swapDates:dates,swapCount:dates.length,updatedAt:serverTimestamp()});if(f.memberUid)jdr85History(tx,f.memberUid,r.id,next);tx.set(hr,{action:'Game Swap',rentalId:r.id,memberUid:f.memberUid||'',accountId:target.accountId,gameId:target.gameId,gameName:psnGameTitle(target.gameId),slot:f.slot,renterName:f.renterName,previousGameId:f.gameId,previousAccountId:f.accountId,adminOverride:!!liveWarning,overrideReason:liveWarning?(approval?.reason||''):'',overrideWarning:liveWarning,approvedBy:liveWarning?auth.currentUser.uid:'',details:psnGameTitle(f.gameId)+' → '+psnGameTitle(target.gameId)+'; expiry '+f.returnDate+'; no payment',createdAt:serverTimestamp()});});
- dlg.close();psnClearRental();await Promise.allSettled([loadAdminGames(),psnLoad()]);jdrNotice(psnGameTitle(r.gameId)+' → '+psnGameTitle(target.gameId)+'\nExpiry: '+r.returnDate+'\nAdditional charge: ₱0.00\nRecorded swaps: '+((r.swapDates||[]).length+1)+'\nOriginal expiry and payment retained.\nSwap history ID: '+hr.id,'Swap Successful!','success');
- }catch(e){msg.textContent=e.message;btn.disabled=close.disabled=false;}};
+ close.onclick=()=>dlg.close();dlg.addEventListener('cancel',e=>{if(close.disabled)e.preventDefault()});
+ slotInput.value=r.slot;slotInput.disabled=r.rentalPlan!=='unli';
+ let targets=[];
+ function paintTargets(){
+  const slot=slotInput.value,change=slot!==r.slot;
+  targets=jdr125SwapTargets(r,slot,psnAccounts,psnRentals,gameCache);
+  targetInput.replaceChildren();targetInput.append(new Option('Select available game / account',''));
+  for(const [i,t] of targets.entries()){const a=psnAccounts.find(x=>x.id===t.accountId);targetInput.append(new Option((t.gameId===r.gameId?'Same game • ':'')+psnGameTitle(t.gameId)+' — '+(a?.email||'')+' — '+psnSlotLabel(t.slot),String(i)));}
+  q('jdrSwapSlotReview').hidden=!change;q('jdrSwapSlotApprove').checked=false;q('jdrSwapSlotReason').value='';q('jdrSwapProof').checked=false;
+  q('jdrSwapSlotWarning').textContent=psnSlotLabel(r.slot)+' → '+psnSlotLabel(slot)+'. Counts as a swap. Original rental expiry, payment and deposit remain unchanged. This is an admin-only exception; the customer cannot authorize it.';
+  msg.textContent=targets.length?'':'No eligible free account slots. Refresh rentals and retry.';btn.disabled=!targets.length;
+ }
+ slotInput.onchange=paintTargets;targetInput.onchange=()=>{q('jdrSwapProof').checked=false;q('jdrSwapSlotApprove').checked=false;};paintTargets();
+ btn.onclick=async()=>{
+  if(!targetInput.value){msg.textContent='Select an available game and PSN account first.';return;}
+  const target=targets[Number(targetInput.value)];if(!target)return;
+  if(!q('jdrSwapProof').checked){msg.textContent='Verify return proof first.';return;}
+  const slotChanged=target.slot!==r.slot,slotReason=q('jdrSwapSlotReason').value.trim();
+  if(slotChanged&&(!q('jdrSwapSlotApprove').checked||!slotReason)){msg.textContent='Enter a reason and explicitly approve the account type change.';return;}
+  btn.disabled=close.disabled=slotInput.disabled=targetInput.disabled=true;
+  try{
+   const day=todayISO();if(auth.currentUser?.uid!==ADMIN_UID)throw Error('Admin access required.');
+   // Capture public revisions before reading fresh account/rental inventory.
+   const gs=await getDocsFromServer(collection(db,'games'));
+   const [as,rs]=await Promise.all([getDocsFromServer(collection(db,'psnAccounts')),getDocsFromServer(collection(db,'psnRentals'))]);
+   const initialAccounts=as.docs.map(d=>({id:d.id,...d.data()})),initialRentals=rs.docs.map(d=>({id:d.id,...d.data()}));
+   const sourceAccount=initialAccounts.find(a=>a.id===r.accountId),targetAccount=initialAccounts.find(a=>a.id===target.accountId);
+   if(!sourceAccount||!targetAccount||!(sourceAccount.gameIds||[]).includes(r.gameId)||!(targetAccount.gameIds||[]).includes(target.gameId))throw Error('Source or target inventory changed. Refresh rentals.');
+   if(!await jdr91Review(r.renterName,r.memberUid,initialRentals.filter(x=>x.id!==r.id),r.phoneNumber))return;
+   const affected=jdr125SwapAffected(r,target,initialAccounts),baselines=new Map(gs.docs.map(d=>[d.id,d]));
+   for(const gid of [r.gameId,target.gameId])if(!baselines.has(gid)||baselines.get(gid).data().status==='upcoming')throw Error('Rental or game unavailable.');
+   // Include every owner and all of their rentals, even when another game occupies a shared account slot.
+   const ar=as.docs.filter(d=>(d.data().gameIds||[]).some(g=>affected.has(g))).map(d=>d.ref),ownerIds=new Set(ar.map(x=>x.id));
+   const rr=rs.docs.filter(d=>d.id!==r.id&&ownerIds.has(d.data().accountId)).map(d=>d.ref);
+   const gids=[...affected.keys()].filter(gid=>baselines.has(gid)&&baselines.get(gid).data().status!=='upcoming');
+   const gr=gids.map(g=>baselines.get(g).ref),ref=doc(db,'psnRentals',r.id),hr=doc(collection(db,'psnRentalHistory'));
+   await runTransaction(db,async tx=>{
+    const [current,...rest]=await Promise.all([tx.get(ref),...gr.map(x=>tx.get(x)),...ar.map(x=>tx.get(x)),...rr.map(x=>tx.get(x))]);
+    if(!current.exists())throw Error('Rental unavailable.');const f=current.data();
+    await jdr91MemberGuard(tx,f.memberUid);
+    if(jdr90RentalFingerprint(f)!==jdr90RentalFingerprint(r))throw Error('Rental changed. Refresh rentals.');
+    const liveWarning=jdrSwapWarning(f,day);if(jdr93Overdue(f)||todayISO()!==day)throw Error('Rental expiry or swap date changed. Reopen to review.');
+    if(jdrSwapFingerprint(f)!==approvedFingerprint||liveWarning!==warning)throw Error('Swap eligibility changed. Close and reopen to review.');if(liveWarning&&!approval)throw Error('Admin approval required.');
+    if(!['trophy','nonTrophy'].includes(target.slot)||(target.slot!==f.slot&&(f.rentalPlan!=='unli'||!slotChanged||!slotReason)))throw Error('Slot change not authorized.');
+    const gameSnaps=rest.slice(0,gr.length),accounts=rest.slice(gr.length,gr.length+ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()})),others=rest.slice(gr.length+ar.length).filter(x=>x.exists()).map(x=>({id:x.id,...x.data()}));
+    for(const snap of gameSnaps){if(!snap.exists()||jdr10Revision(snap.data())!==jdr10Revision(baselines.get(snap.id).data()))throw Error('Inventory changed. Close, refresh rentals and retry.');}
+    const oldOwner=accounts.find(a=>a.id===f.accountId),newOwner=accounts.find(a=>a.id===target.accountId);
+    if(!oldOwner||!(oldOwner.gameIds||[]).includes(f.gameId)||jdr10Sold(oldOwner,f.slot)||others.some(x=>x.accountId===f.accountId&&x.slot===f.slot&&x.status!=='returned'))throw Error('Source slot has conflicting or protected inventory.');
+    if(!newOwner||!(newOwner.gameIds||[]).includes(target.gameId)||!jdr10Free(newOwner,target.slot,others))throw Error('Target slot no longer available or permanently sold.');
+    const freshAffected=jdr125SwapAffected(f,target,accounts);
+    const key=m=>JSON.stringify([...m].map(([g,slots])=>[g,[...slots].sort()]).sort((a,b)=>a[0].localeCompare(b[0])));
+    if(key(freshAffected)!==key(affected))throw Error('Linked games changed. Refresh rentals and retry.');
+    const dates=[...(f.swapDates||[]),day],next={...f,...target,gameName:psnGameTitle(target.gameId),swapDates:dates,swapCount:dates.length};
+    const nextRentals=[...others,{...next,id:r.id}];
+    for(const snap of gameSnaps){const changes={};for(const slot of affected.get(snap.id)){const pub=jdrPublicSlotFromRentals(snap.id,slot,accounts,nextRentals);if(!pub)throw Error('Cannot verify public slot capacity.');Object.assign(changes,jdr10PublicFields(slot,pub));}tx.update(snap.ref,{...jdr10OverallPatch(snap.data(),changes),updatedAt:serverTimestamp()});}
+    tx.update(ref,{...target,gameName:next.gameName,swapDates:dates,swapCount:dates.length,updatedAt:serverTimestamp()});
+    if(f.memberUid)jdr85History(tx,f.memberUid,r.id,next);
+    tx.set(hr,{action:'Game Swap',rentalId:r.id,memberUid:f.memberUid||'',accountId:target.accountId,gameId:target.gameId,gameName:next.gameName,slot:target.slot,renterName:f.renterName,previousGameId:f.gameId,previousAccountId:f.accountId,previousSlot:f.slot,adminOverride:!!liveWarning||slotChanged,overrideReason:[liveWarning?approval?.reason||'':'',slotChanged?'Slot change: '+slotReason:''].filter(Boolean).join(' | '),overrideWarning:[liveWarning,slotChanged?'Admin-approved account type change':''].filter(Boolean).join(' | '),approvedBy:liveWarning||slotChanged?auth.currentUser.uid:'',details:psnGameTitle(f.gameId)+' ('+psnSlotLabel(f.slot)+') → '+next.gameName+' ('+psnSlotLabel(target.slot)+'); expiry '+f.returnDate+'; no payment',createdAt:serverTimestamp()});
+   });
+   dlg.close();psnClearRental();await Promise.allSettled([loadAdminGames(),psnLoad()]);jdrNotice(psnGameTitle(r.gameId)+' ('+psnSlotLabel(r.slot)+') → '+psnGameTitle(target.gameId)+' ('+psnSlotLabel(target.slot)+')\nExpiry: '+jdr93Label(r.returnDate,r.returnAt)+'\nAdditional charge: ₱0.00\nRecorded swaps: '+((r.swapDates||[]).length+1)+'\nOriginal expiry, payment and deposit retained.\nSwap history ID: '+hr.id,'Swap Successful!','success');
+  }catch(e){msg.textContent=e.message||String(e);}finally{btn.disabled=!targets.length;close.disabled=targetInput.disabled=false;slotInput.disabled=r.rentalPlan!=='unli';}
+ };
 }
 
 // V7.1 premium dialogs; confirmations remain explicitly awaited.
